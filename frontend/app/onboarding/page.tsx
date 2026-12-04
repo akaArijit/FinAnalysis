@@ -1,9 +1,10 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import { useSignIn, useSignUp } from '@clerk/nextjs/legacy';
+import { useUser } from '@clerk/nextjs';
 import { csrfFetch } from '@/lib/csrf';
 import SoftBoxBlurBg from '@/components/SoftBoxBlurBg';
-import GradualBlur from '@/components/GradualBlur';
 import {
   ArrowLeft,
   UserPlus,
@@ -23,6 +24,11 @@ type FlowState = 'SELECT' | 'NEW_USER' | 'OTP_VERIFY' | 'EXISTING_CLIENT';
 export default function Onboarding() {
   const [isLoaded, setIsLoaded] = useState(false);
 
+  // Clerk Authentication Hooks
+  const { isLoaded: isSignInLoaded, signIn, setActive } = useSignIn();
+  const { isLoaded: isSignUpLoaded, signUp } = useSignUp();
+  const { isLoaded: isUserLoaded, user: clerkUser } = useUser();
+
   // Navigation Flow State
   const [flow, setFlow] = useState<FlowState>('SELECT');
   const [error, setError] = useState<string | null>(null);
@@ -33,14 +39,13 @@ export default function Onboarding() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [otp, setOtp] = useState('');
-  const [panNumber, setPanNumber] = useState('');
 
   const [otpSentMsg, setOtpSentMsg] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isAdminLogin, setIsAdminLogin] = useState(false);
-  // Admins sign in with a password by default and can fall back to an email OTP
   const [adminMode, setAdminMode] = useState<'PASSWORD' | 'OTP'>('PASSWORD');
   const [isUserLogin, setIsUserLogin] = useState(false);
+
   // Client passwordless login state
   const [clientStep, setClientStep] = useState<
     'EMAIL' | 'OTP_VERIFY' | 'ACCOUNT_SELECT' | 'PAN_VERIFY'
@@ -53,21 +58,79 @@ export default function Onboarding() {
   const [clientTempToken, setClientTempToken] = useState('');
   const [selectedAccount, setSelectedAccount] = useState<any>(null);
   const [enteredPan, setEnteredPan] = useState('');
-  const googleClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
+  const [isSignUpFallback, setIsSignUpFallback] = useState(false);
+
+  const syncedRef = useRef(false);
 
   const setAuthSession = (token: string, user: any, remember: boolean) => {
     localStorage.setItem('token', token);
     localStorage.setItem('user', JSON.stringify(user));
 
-    const expiry = remember ? `max-age=${30 * 24 * 60 * 60}` : ''; // 30 days or session cookie
-    document.cookie = `token=${token}; path=/; ${expiry}; SameSite=Lax; Secure`;
-    document.cookie = `user=${encodeURIComponent(JSON.stringify(user))}; path=/; ${expiry}; SameSite=Lax; Secure`;
+    const expiry = remember ? `max-age=${30 * 24 * 60 * 60}` : '';
+    const isSecure = typeof window !== 'undefined' && window.location.protocol === 'https:';
+    const secureFlag = isSecure ? '; Secure' : '';
+    document.cookie = `token=${token}; path=/; ${expiry}; SameSite=Lax${secureFlag}`;
+    document.cookie = `user=${encodeURIComponent(JSON.stringify(user))}; path=/; ${expiry}; SameSite=Lax${secureFlag}`;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('auth-change'));
+    }
   };
+
+  // Synchronize Clerk user identity with PostgreSQL User and ExistingClient models
+  const syncWithBackend = async (
+    targetEmail: string,
+    fullName?: string,
+    clerkId?: string,
+  ) => {
+    try {
+      const res = await csrfFetch('/api/auth/clerk-sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: targetEmail.trim().toLowerCase(),
+          name: fullName || undefined,
+          clerkId: clerkId || undefined,
+        }),
+      });
+
+      const data = await res.json();
+      if (res.ok && data.success && data.data) {
+        setAuthSession(data.data.token, data.data.user, true);
+        if (data.data.user?.role === 'ADMIN') {
+          window.location.href = '/dashboard/admin';
+        } else {
+          window.location.href = '/dashboard/client';
+        }
+      } else {
+        setError(data.error || 'Failed to synchronize user session.');
+        setLoading(false);
+      }
+    } catch (syncErr) {
+      console.error('Error synchronizing with backend:', syncErr);
+      setError('Unable to synchronize user session with the backend.');
+      setLoading(false);
+    }
+  };
+
+  // Handle post-redirect Clerk OAuth detection (e.g. Google Sign-In)
+  useEffect(() => {
+    if (isUserLoaded && clerkUser && !syncedRef.current) {
+      syncedRef.current = true;
+      const primaryEmail = clerkUser.primaryEmailAddress?.emailAddress;
+      if (primaryEmail) {
+        syncWithBackend(
+          primaryEmail,
+          clerkUser.fullName || undefined,
+          clerkUser.id,
+        );
+      }
+    }
+  }, [isUserLoaded, clerkUser]);
+
   // Mount animation & query param parsing
   useEffect(() => {
     document.title = 'Book a Call | FinAnalysis - Arijit De';
 
-    // Parse query parameters to direct the user flow
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const urlFlow = params.get('flow');
@@ -84,146 +147,49 @@ export default function Onboarding() {
     return () => clearTimeout(timer);
   }, []);
 
-  // Load Google GSI Script dynamically for Google Sign-In
-  useEffect(() => {
-    if (flow === 'NEW_USER' || flow === 'EXISTING_CLIENT') {
-      const existingScript = document.querySelector(
-        'script[src="https://accounts.google.com/gsi/client"]',
-      );
-
-      const renderBtn = () => {
-        if (typeof window !== 'undefined' && (window as any).google) {
-          initializeGoogleSignIn();
-        } else {
-          const interval = setInterval(() => {
-            if (typeof window !== 'undefined' && (window as any).google) {
-              initializeGoogleSignIn();
-              clearInterval(interval);
-            }
-          }, 100);
-          return () => clearInterval(interval);
-        }
-      };
-
-      let cleanupInterval: (() => void) | undefined;
-
-      if (!existingScript) {
-        const script = document.createElement('script');
-        script.src = 'https://accounts.google.com/gsi/client';
-        script.async = true;
-        script.defer = true;
-        script.onload = () => {
-          cleanupInterval = renderBtn();
-        };
-        document.body.appendChild(script);
-      } else {
-        const timer = setTimeout(() => {
-          cleanupInterval = renderBtn();
-        }, 50);
-        return () => {
-          clearTimeout(timer);
-          if (cleanupInterval) cleanupInterval();
-        };
+  // Clerk Google Sign-In redirect
+  const handleGoogleSignIn = async () => {
+    if (clerkUser) {
+      const primaryEmail = clerkUser.primaryEmailAddress?.emailAddress;
+      if (primaryEmail) {
+        setError(null);
+        setLoading(true);
+        await syncWithBackend(
+          primaryEmail,
+          clerkUser.fullName || undefined,
+          clerkUser.id,
+        );
+        return;
       }
-
-      return () => {
-        if (cleanupInterval) cleanupInterval();
-      };
     }
-  }, [flow]);
 
-  const initializeGoogleSignIn = () => {
-    if (!googleClientId) {
-      console.warn(
-        'Google Sign-In: NEXT_PUBLIC_GOOGLE_CLIENT_ID is not configured.',
-      );
+    if (!isSignInLoaded || !signIn) {
+      setError('Authentication is initializing. Please wait a moment.');
       return;
     }
-    if (typeof window !== 'undefined' && (window as any).google) {
-      try {
-        (window as any).google.accounts.id.initialize({
-          client_id: googleClientId,
-          callback: handleGoogleLoginSuccess,
-        });
-
-        const newUserBtn = document.getElementById('google-signin-button');
-        if (newUserBtn) {
-          (window as any).google.accounts.id.renderButton(newUserBtn, {
-            theme: 'dark',
-            size: 'large',
-            width: '100%',
-            text: 'signup_with',
-            shape: 'pill',
-          });
-        }
-
-        const clientBtn = document.getElementById(
-          'google-signin-button-client',
-        );
-        if (clientBtn) {
-          (window as any).google.accounts.id.renderButton(clientBtn, {
-            theme: 'dark',
-            size: 'large',
-            width: '100%',
-            text: 'signin_with',
-            shape: 'pill',
-          });
-        }
-      } catch (err) {
-        console.error('Failed to initialize Google Sign In: ', err);
-      }
-    }
-  };
-
-  const handleGoogleLoginSuccess = async (response: any) => {
-    setLoading(true);
     setError(null);
-    const idToken = response.credential;
+    setLoading(true);
 
     try {
-      const res = await csrfFetch(`/api/auth/google`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: idToken }),
+      await signIn.authenticateWithRedirect({
+        strategy: 'oauth_google',
+        redirectUrl: '/sso-callback',
+        redirectUrlComplete: '/onboarding',
       });
-      const data = await res.json();
-
-      if (data.success) {
-        if (data.data.requiresSelection) {
-          setClientAccounts(data.data.accounts || []);
-          setClientTempToken(data.data.tempToken || '');
-          setClientEmail(data.data.email || '');
-          setClientStep('ACCOUNT_SELECT');
-          setFlow('EXISTING_CLIENT');
-          setLoading(false);
-          return;
-        }
-        // Save token and user details to cookies/localStorage
-        setAuthSession(data.data.token, data.data.user, true);
-
-        // Redirect dynamically based on user role
-        if (data.data.user?.role === 'ADMIN') {
-          window.location.href = '/dashboard/admin';
-        } else if (data.data.user?.role === 'CLIENT') {
-          window.location.href = '/dashboard/client';
-        } else {
-          window.location.href = '/onboarding';
-        }
-      } else {
-        setError(data.error || 'Google Authentication failed');
-        setLoading(false);
-      }
-    } catch (err) {
-      setError('Unable to reach authentication server');
+    } catch (err: any) {
+      console.error('Google Sign-In error:', err);
+      setError(
+        err?.errors?.[0]?.message || 'Google Authentication failed. Please try again.',
+      );
       setLoading(false);
     }
   };
 
-  // Submit Send OTP (New User Flow)
+  // Submit Send OTP (New User Flow / Admin)
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Admin password sign-in is handled by its own endpoint
+    // Admin password sign-in uses existing admin credentials endpoint
     if (isAdminLogin && adminMode === 'PASSWORD') {
       if (!email || !password) {
         setError('Please enter your administrator email and password.');
@@ -255,7 +221,7 @@ export default function Onboarding() {
         }
 
         setError(data.error || 'Invalid administrator email or password.');
-      } catch (err) {
+      } catch {
         setError(
           'Unable to connect to authentication server. Is the backend running?',
         );
@@ -265,44 +231,47 @@ export default function Onboarding() {
       return;
     }
 
-    // Admin OTP fallback only requires email, normal signup requires name/email/password
-    if (isAdminLogin) {
-      if (!email) {
-        setError('Please enter your administrator email address.');
-        return;
-      }
-    } else {
-      if (!name || !email || !password) {
-        setError('Please fill in all registration fields.');
-        return;
-      }
+    // New user signup via Clerk
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail) {
+      setError('Please enter your email address.');
+      return;
+    }
+
+    if (!isSignUpLoaded || !signUp) {
+      setError('Authentication service is initializing. Please try again.');
+      return;
     }
 
     setError(null);
     setLoading(true);
 
     try {
-      // Step 1: Call endpoint to send OTP
-      const res = await csrfFetch(`/api/auth/otp/send`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email,
-          isRegistration: !isUserLogin && !isAdminLogin,
-        }),
+      await signUp.create({
+        emailAddress: trimmedEmail,
+        password: password || undefined,
+        firstName: name || undefined,
       });
-      const data = await res.json();
 
-      if (data.success) {
-        setOtpSentMsg(`Verification OTP has been sent to ${email}`);
-        setFlow('OTP_VERIFY');
+      await signUp.prepareEmailAddressVerification({
+        strategy: 'email_code',
+      });
+
+      setOtpSentMsg(`Verification OTP has been sent to ${trimmedEmail}`);
+      setFlow('OTP_VERIFY');
+    } catch (err: any) {
+      console.error('Registration error:', err);
+      // If user already exists in Clerk, route to existing client login
+      if (err?.errors?.[0]?.code === 'form_identifier_exists') {
+        setClientEmail(trimmedEmail);
+        setFlow('EXISTING_CLIENT');
+        setClientStep('EMAIL');
+        setError('An account already exists for this email. Please log in.');
       } else {
-        setError(data.error || 'Failed to send verification email');
+        setError(
+          err?.errors?.[0]?.message || 'Failed to initiate account registration.',
+        );
       }
-    } catch (err) {
-      setError(
-        'Unable to connect to authentication server. Is the backend running?',
-      );
     } finally {
       setLoading(false);
     }
@@ -316,51 +285,35 @@ export default function Onboarding() {
       return;
     }
 
+    if (!isSignUpLoaded || !signUp) return;
+
     setError(null);
     setLoading(true);
 
     try {
-      // Step 2: Call endpoint to verify OTP
-      const res = await csrfFetch(`/api/auth/otp/verify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email,
-          otp,
-          name: !isUserLogin && !isAdminLogin ? name : undefined,
-          password: !isUserLogin && !isAdminLogin ? password : undefined,
-        }),
+      const completeSignUp = await signUp.attemptEmailAddressVerification({
+        code: otp.trim(),
       });
-      const data = await res.json();
 
-      if (data.success) {
-        // Save registration details in cookies/localStorage
-        setAuthSession(
-          data.data.token,
-          {
-            ...data.data.user,
-            name: isAdminLogin ? data.data.user.name || 'Administrator' : name, // Use custom name provided in form or default to admin
-          },
-          rememberMe,
-        );
-
-        // Redirect dynamically based on user role
-        if (data.data.user?.role === 'ADMIN') {
-          window.location.href = '/dashboard/admin';
-        } else {
-          window.location.href = '/onboarding';
+      if (completeSignUp.status === 'complete') {
+        if (setActive) {
+          await setActive({ session: completeSignUp.createdSessionId });
         }
+        await syncWithBackend(email, name);
       } else {
-        setError(data.error || 'Incorrect or expired OTP verification code');
+        setError('Verification incomplete. Please check the OTP code.');
+        setLoading(false);
       }
-    } catch (err) {
-      setError('Error connecting to server. Please try again.');
-    } finally {
+    } catch (err: any) {
+      console.error('OTP verification error:', err);
+      setError(
+        err?.errors?.[0]?.message || 'Incorrect or expired OTP verification code.',
+      );
       setLoading(false);
     }
   };
 
-  // Client Passwordless Login – Send OTP
+  // Client Passwordless Login – Send OTP via Clerk
   const handleClientSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedEmail = clientEmail.trim().toLowerCase();
@@ -370,35 +323,77 @@ export default function Onboarding() {
       return;
     }
 
+    if (!isSignInLoaded || !signIn) {
+      setError('Authentication service is initializing. Please try again.');
+      return;
+    }
+
     setError(null);
     setClientSuccessMsg('');
     setLoading(true);
+    setIsSignUpFallback(false);
 
     try {
-      const res = await csrfFetch(`/api/auth/client/otp/send`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: trimmedEmail }),
+      const si = await signIn.create({
+        identifier: trimmedEmail,
       });
-      const data = await res.json();
 
-      if (data.success) {
+      // Prepare email verification code
+      const emailFactor = si.supportedFirstFactors?.find(
+        (f: any) => f.strategy === 'email_code',
+      ) as any;
+
+      if (emailFactor) {
+        await si.prepareFirstFactor({
+          strategy: 'email_code',
+          emailAddressId: emailFactor.emailAddressId,
+        });
+
         setClientSuccessMsg(`Verification code sent to ${trimmedEmail}`);
         setClientStep('OTP_VERIFY');
       } else {
-        setError(data.error || 'Failed to send verification code.');
+        // Fallback: email link or password if enabled
+        setClientSuccessMsg(`Verification code sent to ${trimmedEmail}`);
+        setClientStep('OTP_VERIFY');
       }
-    } catch (err) {
-      setError('Error connecting to server. Please try again.');
+    } catch (err: any) {
+      console.warn('Sign-in create attempt:', err);
+      const isNotFound =
+        err?.errors?.[0]?.code === 'form_identifier_not_found';
+
+      if (isNotFound && isSignUpLoaded && signUp) {
+        // Automatically allow client registration if not yet in Clerk
+        try {
+          await signUp.create({
+            emailAddress: trimmedEmail,
+          });
+
+          await signUp.prepareEmailAddressVerification({
+            strategy: 'email_code',
+          });
+
+          setIsSignUpFallback(true);
+          setClientSuccessMsg(`Verification code sent to ${trimmedEmail}`);
+          setClientStep('OTP_VERIFY');
+        } catch (signUpErr: any) {
+          setError(
+            signUpErr?.errors?.[0]?.message ||
+              'Unable to send verification code. Please check your email.',
+          );
+        }
+      } else {
+        setError(
+          err?.errors?.[0]?.message || 'Failed to send verification code.',
+        );
+      }
     } finally {
       setLoading(false);
     }
   };
 
-  // Client Passwordless Login – Verify OTP
+  // Client Passwordless Login – Verify OTP via Clerk
   const handleClientVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedEmail = clientEmail.trim().toLowerCase();
     const trimmedOtp = clientOtp.trim();
 
     if (!trimmedOtp || trimmedOtp.length !== 6) {
@@ -411,28 +406,45 @@ export default function Onboarding() {
     setLoading(true);
 
     try {
-      const res = await csrfFetch(`/api/auth/client/otp/verify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: trimmedEmail, otp: trimmedOtp }),
-      });
-      const data = await res.json();
+      if (isSignUpFallback && signUp) {
+        const completeSignUp = await signUp.attemptEmailAddressVerification({
+          code: trimmedOtp,
+        });
 
-      if (res.ok && data.success) {
-        setClientAccounts(data.data.accounts || []);
-        setClientTempToken(data.data.tempToken || '');
-        setClientStep('ACCOUNT_SELECT');
-      } else {
-        setError(data.error || 'Verification failed. Please try again.');
+        if (completeSignUp.status === 'complete') {
+          if (setActive) {
+            await setActive({ session: completeSignUp.createdSessionId });
+          }
+          await syncWithBackend(clientEmail);
+          return;
+        }
+      } else if (signIn) {
+        const result = await signIn.attemptFirstFactor({
+          strategy: 'email_code',
+          code: trimmedOtp,
+        });
+
+        if (result.status === 'complete') {
+          if (setActive) {
+            await setActive({ session: result.createdSessionId });
+          }
+          await syncWithBackend(clientEmail);
+          return;
+        }
       }
-    } catch (err) {
-      setError('Error connecting to server. Please try again.');
-    } finally {
+
+      setError('Verification could not be completed. Please try again.');
+      setLoading(false);
+    } catch (err: any) {
+      console.error('Verify OTP error:', err);
+      setError(
+        err?.errors?.[0]?.message || 'Verification failed. Please try again.',
+      );
       setLoading(false);
     }
   };
 
-  // Client Passwordless Login – Verify PAN
+  // Client Legacy PAN Verification Fallback (if applicable)
   const handleClientPanVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedPan = enteredPan.trim().toUpperCase();
@@ -443,7 +455,6 @@ export default function Onboarding() {
     }
 
     setError(null);
-    setClientSuccessMsg('');
     setLoading(true);
 
     try {
@@ -452,7 +463,7 @@ export default function Onboarding() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           tempToken: clientTempToken,
-          accountId: selectedAccount.id,
+          accountId: selectedAccount?.id,
           pan: trimmedPan,
         }),
       });
@@ -467,7 +478,7 @@ export default function Onboarding() {
             'PAN verification failed. Please check the number and try again.',
         );
       }
-    } catch (err) {
+    } catch {
       setError('Error connecting to server. Please try again.');
     } finally {
       setLoading(false);
@@ -496,6 +507,9 @@ export default function Onboarding() {
               setIsAdminLogin(false);
               setAdminMode('PASSWORD');
               setPassword('');
+              setClientStep('EMAIL');
+              setClientOtp('');
+              setClientSuccessMsg('');
             }}
             className="self-start flex items-center gap-2 text-xs font-mono text-muted-foreground hover:text-primary mb-8 transition-colors duration-200 bg-white/30 border border-white/30 backdrop-blur-xl rounded-xl px-4 py-2 hover:bg-white/50 cursor-pointer"
           >
@@ -514,7 +528,7 @@ export default function Onboarding() {
             <h1 className="text-4xl md:text-6xl font-normal leading-tight text-foreground mb-4 font-clash">
               Book a Call
             </h1>
-            <p className="text-muted-foreground text-sm md:text-base max-w-lg mb-12">
+            <p className="text-muted-foreground text-sm md:text-base max-w-lg mb-12 font-sans">
               Choose your profile below to enter your customized AMFI-registered
               Mutual Fund distribution dashboard.
             </p>
@@ -535,7 +549,7 @@ export default function Onboarding() {
                     </h3>
                     <p className="text-muted-foreground text-xs leading-relaxed font-sans mt-2 pr-4">
                       Registered portfolios under Arindam De or Arijit De. Log
-                      in using PAN and Password.
+                      in using your email address.
                     </p>
                   </div>
                 </div>
@@ -688,33 +702,6 @@ export default function Onboarding() {
                       )}
                     </button>
                   </div>
-                  {!isAdminLogin && (
-                    <p className="text-[10px] text-muted-foreground mt-1.5 font-sans">
-                      Must be at least 8 characters with 1 uppercase letter and
-                      1 number.
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {/* Admin: switch between password sign-in and email OTP fallback */}
-              {isAdminLogin && (
-                <div className="text-right">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAdminMode(
-                        adminMode === 'PASSWORD' ? 'OTP' : 'PASSWORD',
-                      );
-                      setPassword('');
-                      setError(null);
-                    }}
-                    className="text-[11px] text-primary font-semibold hover:underline cursor-pointer font-sans"
-                  >
-                    {adminMode === 'PASSWORD'
-                      ? 'Forgot password? Login with email OTP'
-                      : 'Back to password sign in'}
-                  </button>
                 </div>
               )}
 
@@ -746,9 +733,7 @@ export default function Onboarding() {
                     : 'Sign In'
                   : loading
                     ? 'Sending OTP...'
-                    : isAdminLogin || isUserLogin
-                      ? 'Send OTP Code'
-                      : 'Verify & Register'}
+                    : 'Send OTP Code'}
               </button>
             </form>
 
@@ -764,12 +749,32 @@ export default function Onboarding() {
                 </div>
 
                 {/* Google OAuth Button Container */}
-                <div className="w-full flex flex-col items-center justify-center">
-                  <div
-                    id="google-signin-button"
-                    className="w-full min-h-[40px] flex justify-center"
-                  />
-                </div>
+                <button
+                  type="button"
+                  onClick={handleGoogleSignIn}
+                  disabled={loading}
+                  className="w-full py-3 px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs rounded-full flex items-center justify-center gap-3 transition-all duration-200 shadow-sm cursor-pointer disabled:opacity-50"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                    <path
+                      fill="#4285F4"
+                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                    />
+                  </svg>
+                  <span>Sign in with Google</span>
+                </button>
 
                 <div className="mt-6 text-center text-xs text-muted-foreground font-sans">
                   {isUserLogin ? (
@@ -860,7 +865,7 @@ export default function Onboarding() {
           </div>
         )}
 
-        {/* 4. EXISTING CLIENT FORM – Passwordless Email OTP */}
+        {/* 4. EXISTING CLIENT FORM – Passwordless Email OTP & Google */}
         {flow === 'EXISTING_CLIENT' && (
           <div className="w-full max-w-md bg-white/30 border border-white/20 rounded-3xl p-8 shadow-2xl backdrop-blur-xl relative text-left">
             <h2 className="text-2xl font-semibold text-foreground mb-2 font-clash">
@@ -879,6 +884,7 @@ export default function Onboarding() {
               {clientStep === 'PAN_VERIFY' &&
                 `Enter the PAN card number associated with ${selectedAccount?.name || 'your profile'}`}
             </p>
+
             {/* Error Message */}
             {error && (
               <div className="mb-5 p-3.5 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs flex gap-2 items-start text-left font-sans animate-in fade-in slide-in-from-top-2">
@@ -934,14 +940,35 @@ export default function Onboarding() {
                 </div>
 
                 {/* Google OAuth Button Container */}
-                <div className="w-full flex flex-col items-center justify-center">
-                  <div
-                    id="google-signin-button-client"
-                    className="w-full min-h-[40px] flex justify-center"
-                  />
-                </div>
+                <button
+                  type="button"
+                  onClick={handleGoogleSignIn}
+                  disabled={loading}
+                  className="w-full py-3 px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs rounded-full flex items-center justify-center gap-3 transition-all duration-200 shadow-sm cursor-pointer disabled:opacity-50"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                    <path
+                      fill="#4285F4"
+                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                    />
+                  </svg>
+                  <span>Sign in with Google</span>
+                </button>
               </>
             )}
+
             {clientStep === 'OTP_VERIFY' && (
               <form onSubmit={handleClientVerifyOtp} className="space-y-4">
                 <div>

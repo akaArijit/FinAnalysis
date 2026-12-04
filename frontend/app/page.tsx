@@ -737,8 +737,10 @@ export default function Home() {
                 <span>35+ Years of Certified Amfi-Registered Mutual Fund Distribution</span>
               </div>
               <h1 className="text-4xl sm:text-6xl md:text-7xl font-bold text-primary font-chillax leading-tight tracking-tight uppercase">
-                Built on the legacy<br />
-                <span className="text-primary">of Mr. Arindam De</span>
+                <span className="inline-block">Your Wealth.</span>{' '}
+                <span className="inline-block">Our Analysis.</span>
+                <br />
+                <span className="text-primary">Your Future.</span>
               </h1>
               <p className="text-slate-800 text-xs sm:text-sm md:text-sm max-w-xl mx-auto font-sans leading-relaxed font-medium">
                 Combining 35+ years of generation-spanning trust with systematic portfolio optimization and machine learning diagnostics to accelerate your growth.

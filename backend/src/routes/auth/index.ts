@@ -6,6 +6,7 @@ import authGoogle from './auth.google';
 import authClient from './auth.client';
 import authPan from './auth.pan';
 import authProfile from './auth.profile';
+import authClerk from './auth.clerk';
 
 const router = Router();
 
@@ -16,5 +17,6 @@ router.use(authGoogle);
 router.use(authClient);
 router.use(authPan);
 router.use(authProfile);
+router.use(authClerk);
 
 export default router;
