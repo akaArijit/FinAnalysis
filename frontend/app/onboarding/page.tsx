@@ -5,6 +5,7 @@ import { useSignIn, useSignUp } from '@clerk/nextjs/legacy';
 import { useUser } from '@clerk/nextjs';
 import { csrfFetch } from '@/lib/csrf';
 import SoftBoxBlurBg from '@/components/SoftBoxBlurBg';
+import PasswordStrengthMeter from '@/components/PasswordStrengthMeter';
 import {
   ArrowLeft,
   UserPlus,
@@ -702,6 +703,39 @@ export default function Onboarding() {
                       )}
                     </button>
                   </div>
+                  {!isAdminLogin && (
+                    <p className="text-[10px] text-muted-foreground mt-1.5 font-sans">
+                      Must be at least 8 characters with 1 uppercase letter and
+                      1 number.
+                    </p>
+                  )}
+                  {/* Password Strength Meter */}
+                  {!isAdminLogin && password && (
+                    <div className="mt-3">
+                      <PasswordStrengthMeter password={password} />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Admin: switch between password sign-in and email OTP fallback */}
+              {isAdminLogin && (
+                <div className="text-right">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdminMode(
+                        adminMode === 'PASSWORD' ? 'OTP' : 'PASSWORD',
+                      );
+                      setPassword('');
+                      setError(null);
+                    }}
+                    className="text-[11px] text-primary font-semibold hover:underline cursor-pointer font-sans"
+                  >
+                    {adminMode === 'PASSWORD'
+                      ? 'Forgot password? Login with email OTP'
+                      : 'Back to password sign in'}
+                  </button>
                 </div>
               )}
 
