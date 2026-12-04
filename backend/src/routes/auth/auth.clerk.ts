@@ -4,8 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../../lib/prisma';
 import { ApiError } from '../../lib/api-error';
 import rateLimit from 'express-rate-limit';
-import { generateUniqueReferralCode } from '../../utils/auth';
-import { createTokenPair } from './auth.tokens';
+import { generateUniqueReferralCode, createTokenPair } from '../../utils/auth';
 
 const router = Router();
 
