@@ -377,3 +377,192 @@ export async function getFundReturn(
     return { returnPct: null, schemeCode: null };
   }
 }
+
+/**
+ * Find the best matching active AMFI scheme code for a folio scheme name
+ */
+export async function findBestSchemeCode(
+  schemeName: string,
+  requestId?: string,
+): Promise<number | null> {
+  const cleaned = schemeName
+    .replace(/\((G|D|Growth|IDCW|Dividend)\)/gi, ' ')
+    .replace(/\b(Reg|Regular|Dir|Direct|Plan|Option|Growth)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const results = await searchScheme(cleaned || schemeName, requestId);
+  if (results.length === 0) return null;
+
+  const lowerOrig = schemeName.toLowerCase();
+  const wantsDirect = lowerOrig.includes('direct') || /\bdir\b/i.test(schemeName);
+  const wantsGrowth =
+    lowerOrig.includes('(g)') ||
+    lowerOrig.includes('growth') ||
+    (!lowerOrig.includes('idcw') && !lowerOrig.includes('dividend'));
+
+  const active = results.filter(
+    (r) => !r.schemeName.toLowerCase().includes('discontinued'),
+  );
+  const pool = active.length > 0 ? active : results;
+
+  let best = pool[0]!;
+  let bestScore = -1;
+
+  for (const r of pool) {
+    const name = r.schemeName.toLowerCase();
+    let score = 0;
+    if (wantsGrowth && name.includes('growth')) score += 4;
+    if (!wantsGrowth && (name.includes('idcw') || name.includes('dividend'))) score += 4;
+    if (wantsDirect && name.includes('direct')) score += 3;
+    if (!wantsDirect && name.includes('regular')) score += 3;
+    if (!name.includes('bonus')) score += 1;
+    if (score > bestScore) {
+      bestScore = score;
+      best = r;
+    }
+  }
+
+  return best.schemeCode;
+}
+
+function parseMfapiDate(ddmmyyyy: string): Date | null {
+  const parts = ddmmyyyy.split('-');
+  if (parts.length !== 3) return null;
+  const day = Number(parts[0]);
+  const month = Number(parts[1]) - 1;
+  const year = Number(parts[2]);
+  const d = new Date(year, month, day);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+export interface ReconstructedValuationPoint {
+  date: string;
+  portfolioValue: number;
+  investedCapital: number;
+}
+
+/**
+ * Reconstruct historical portfolio market valuation using actual folio units
+ * and historical AMFI NAVs from startDate to today.
+ */
+export async function reconstructPortfolioValuationHistory(
+  folios: Array<{ schemeName: string; units: number }>,
+  startDate: Date,
+  totalInvested: number,
+  currentAum: number,
+  requestId?: string,
+): Promise<ReconstructedValuationPoint[]> {
+  const validFolios = folios.filter((f) => f.schemeName && f.units > 0);
+  if (validFolios.length === 0) return [];
+
+  const startMs = new Date(
+    startDate.getFullYear(),
+    startDate.getMonth(),
+    startDate.getDate(),
+  ).getTime();
+
+  const folioHistories = await Promise.all(
+    validFolios.map(async (f) => {
+      const code = await findBestSchemeCode(f.schemeName, requestId);
+      if (!code) return null;
+      const navData = await getSchemeNAV(code, requestId);
+      if (!navData || !navData.data || navData.data.length === 0) return null;
+
+      const points = navData.data
+        .map((dp) => {
+          const d = parseMfapiDate(dp.date);
+          const nav = parseFloat(dp.nav);
+          if (!d || isNaN(nav) || nav <= 0) return null;
+          return { ts: d.getTime(), nav };
+        })
+        .filter((p): p is { ts: number; nav: number } => p !== null)
+        .sort((a, b) => a.ts - b.ts);
+
+      if (points.length === 0) return null;
+      return { units: f.units, points };
+    }),
+  );
+
+  const activeHistories = folioHistories.filter(
+    (h): h is NonNullable<typeof h> => h !== null,
+  );
+  if (activeHistories.length === 0) return [];
+
+  // Collect all unique trading dates >= startMs across matched schemes
+  const dateSet = new Set<number>();
+  for (const h of activeHistories) {
+    for (const pt of h.points) {
+      if (pt.ts >= startMs) dateSet.add(pt.ts);
+    }
+  }
+
+  const sortedDates = Array.from(dateSet).sort((a, b) => a - b);
+  if (sortedDates.length === 0) return [];
+
+  // Sample up to ~48 evenly spaced dates (always keeping first and last)
+  const maxPoints = 48;
+  const sampledDates: number[] = [];
+  if (sortedDates.length <= maxPoints) {
+    sampledDates.push(...sortedDates);
+  } else {
+    const step = (sortedDates.length - 1) / (maxPoints - 1);
+    for (let i = 0; i < maxPoints; i++) {
+      sampledDates.push(sortedDates[Math.round(i * step)]!);
+    }
+  }
+
+  // Helper to get latest NAV on or before target timestamp
+  const getNavAt = (pts: Array<{ ts: number; nav: number }>, targetTs: number): number => {
+    let lo = 0;
+    let hi = pts.length - 1;
+    let ans = pts[0]!.nav;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (pts[mid]!.ts <= targetTs) {
+        ans = pts[mid]!.nav;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return ans;
+  };
+
+  const result: ReconstructedValuationPoint[] = [
+    {
+      date: new Date(startMs).toISOString(),
+      portfolioValue: 0,
+      investedCapital: 0,
+    },
+  ];
+
+  for (const ts of sampledDates) {
+    let totalVal = 0;
+    for (const h of activeHistories) {
+      totalVal += h.units * getNavAt(h.points, ts);
+    }
+    result.push({
+      date: new Date(ts).toISOString(),
+      portfolioValue: Math.round(totalVal * 100) / 100,
+      investedCapital: Math.round(totalInvested * 100) / 100,
+    });
+  }
+
+  // Ensure the final point reflects the exact current valuation and total invested
+  const now = new Date();
+  const todayIso = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+  const last = result[result.length - 1]!;
+  if (last.date === todayIso) {
+    last.portfolioValue = Math.round(currentAum * 100) / 100;
+    last.investedCapital = Math.round(totalInvested * 100) / 100;
+  } else {
+    result.push({
+      date: todayIso,
+      portfolioValue: Math.round(currentAum * 100) / 100,
+      investedCapital: Math.round(totalInvested * 100) / 100,
+    });
+  }
+
+  return result;
+}

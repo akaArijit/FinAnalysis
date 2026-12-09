@@ -1,3 +1,4 @@
+import { ClerkProvider } from '@clerk/nextjs';
 import type { Metadata } from 'next';
 import localFont from 'next/font/local';
 import './globals.css';
@@ -104,13 +105,15 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-full flex flex-col overflow-x-hidden">
-        <SessionSync />
-        <Analytics />
-        <CursorFollower />
-        <SmoothScroll />
-        <Providers>
+        <ClerkProvider>
+          <SessionSync />
+          <Analytics />
+          <CursorFollower />
+          <SmoothScroll />
+          <Providers>
           {children}
-        </Providers>
+          </Providers>
+        </ClerkProvider>
       </body>
     </html>
   );

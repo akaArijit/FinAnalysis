@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
+import { useUser } from '@clerk/nextjs';
 
 interface NavbarProps {
   isLoaded?: boolean;
@@ -12,11 +13,13 @@ interface NavbarProps {
 export default function Navbar({ isLoaded = true, activePath = '/', onBookCallClick }: NavbarProps) {
   const [isVisible, setIsVisible] = useState(true);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [dashboardUrl, setDashboardUrl] = useState('/onboarding');
+  const [dashboardUrl, setDashboardUrl] = useState('/dashboard/client');
   const [userRole, setUserRole] = useState<string | null>(null);
   const lastScrollY = useRef(0);
   const ticking = useRef(false);
-  const initializedRef = useRef(false);
+
+  // Clerk authentication status
+  const { isLoaded: isClerkLoaded, isSignedIn: isClerkSignedIn, user: clerkUser } = useUser();
 
   // Smooth hide on scroll down, reveal on scroll up with rAF throttling
   useEffect(() => {
@@ -30,7 +33,7 @@ export default function Navbar({ isLoaded = true, activePath = '/', onBookCallCl
           if (currentScrollY <= 80) {
             setIsVisible(true);
           } else if (delta > 15) {
-            // Definite scroll down (reading website) -> smoothly glide out
+            // Definite scroll down -> smoothly glide out
             setIsVisible(false);
           } else if (delta < -12) {
             // Definite scroll up -> smoothly glide into view
@@ -48,54 +51,58 @@ export default function Navbar({ isLoaded = true, activePath = '/', onBookCallCl
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  // Initialize auth state from localStorage on mount
+  // Sync auth state on mount, when Clerk state loads, or when auth event is fired
   useEffect(() => {
-    if (initializedRef.current) return;
-    initializedRef.current = true;
+    const syncAuthState = () => {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+      const userStr = typeof window !== 'undefined' ? localStorage.getItem('user') : null;
+      const hasLocalToken = !!token && !!userStr;
 
-    const token = localStorage.getItem('token');
-    const userStr = localStorage.getItem('user');
-    if (token && userStr) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setIsLoggedIn(true);
-      try {
-        const user = JSON.parse(userStr);
-        const role = user?.role;
-        setUserRole(role || 'USER');
-        if (role === 'ADMIN') {
-          setDashboardUrl('/dashboard/admin');
-        } else if (role === 'CLIENT') {
-          setDashboardUrl('/dashboard/client');
-        } else {
-          setDashboardUrl('/onboarding');
+      let determinedRole = 'CLIENT';
+      if (userStr) {
+        try {
+          const parsed = JSON.parse(userStr);
+          determinedRole = parsed?.role || 'CLIENT';
+        } catch {
+          determinedRole = 'CLIENT';
         }
-      } catch (err) {
-        console.error('Failed to parse user from localStorage', err);
-        setDashboardUrl('/onboarding');
       }
-} else {
-      setIsLoggedIn(false);
-      setUserRole(null);
-      setDashboardUrl('/onboarding');
-    }
 
-    if (token) {
-      fetch(`/api/auth/me`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      })
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.success && data.data) {
-            localStorage.setItem('user', JSON.stringify(data.data));
-          }
+      setUserRole(determinedRole);
+      setDashboardUrl(determinedRole === 'ADMIN' ? '/dashboard/admin' : '/dashboard/client');
+
+      const authenticated = (isClerkLoaded && !!isClerkSignedIn) || hasLocalToken;
+      setIsLoggedIn(authenticated);
+
+      if (token) {
+        fetch('/api/auth/me', {
+          headers: { Authorization: `Bearer ${token}` },
         })
-        .catch((err) => {
-          console.error('Failed to sync user from DB', err);
-        });
-    }
-  }, []);
+          .then((res) => res.json())
+          .then((data) => {
+            if (data.success && data.data) {
+              localStorage.setItem('user', JSON.stringify(data.data));
+              if (data.data.role === 'ADMIN') {
+                setDashboardUrl('/dashboard/admin');
+              } else {
+                setDashboardUrl('/dashboard/client');
+              }
+            }
+          })
+          .catch(() => {});
+      }
+    };
+
+    syncAuthState();
+
+    window.addEventListener('storage', syncAuthState);
+    window.addEventListener('auth-change', syncAuthState);
+
+    return () => {
+      window.removeEventListener('storage', syncAuthState);
+      window.removeEventListener('auth-change', syncAuthState);
+    };
+  }, [isClerkLoaded, isClerkSignedIn]);
 
   const showNav = isLoaded && isVisible;
 
@@ -133,12 +140,29 @@ export default function Navbar({ isLoaded = true, activePath = '/', onBookCallCl
             {/* Right: Actions */}
             <div className="flex items-center gap-2 sm:gap-3">
               {isLoggedIn ? (
-                <Link
-                  href={dashboardUrl}
-                  className="px-4 sm:px-5 py-2 sm:py-2.5 bg-primary text-primary-foreground font-bold text-xs rounded-xl hover:bg-primary/90 transition duration-200 shadow-sm text-center whitespace-nowrap"
-                >
-                  Dashboard
-                </Link>
+                <>
+                  <Link
+                    href={dashboardUrl}
+                    className="px-4 sm:px-5 py-2 sm:py-2.5 bg-primary text-primary-foreground font-bold text-xs rounded-xl hover:bg-primary/90 transition duration-200 shadow-sm text-center whitespace-nowrap"
+                  >
+                    Dashboard
+                  </Link>
+                  {onBookCallClick ? (
+                    <button
+                      onClick={onBookCallClick}
+                      className="px-3.5 sm:px-5 py-2 sm:py-2.5 border border-primary/20 hover:border-primary/40 text-primary font-bold text-xs rounded-xl hover:bg-primary/5 transition duration-200 text-center whitespace-nowrap cursor-pointer"
+                    >
+                      Book a Call
+                    </button>
+                  ) : (
+                    <Link
+                      href="/?book=true"
+                      className="px-3.5 sm:px-5 py-2 sm:py-2.5 border border-primary/20 hover:border-primary/40 text-primary font-bold text-xs rounded-xl hover:bg-primary/5 transition duration-200 text-center whitespace-nowrap"
+                    >
+                      Book a Call
+                    </Link>
+                  )}
+                </>
               ) : (
                 <>
                   <Link

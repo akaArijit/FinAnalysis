@@ -8,6 +8,7 @@ import { authMiddleware } from '../middleware/auth';
 import type { AuthenticatedRequest } from '../middleware/auth';
 import { UploadType, FundType } from '@prisma/client';
 import { ApiError } from '../lib/api-error';
+import { reconstructPortfolioValuationHistory } from '../services/amfiService';
 
 const router = Router();
 
@@ -16,6 +17,8 @@ const ALLOWED_MIMETYPES = [
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', // .xlsx
   'application/vnd.ms-excel', // .xls
   'text/csv',
+  'application/csv',
+  'text/plain',
 ];
 
 const upload = multer({
@@ -24,13 +27,71 @@ const upload = multer({
     fileSize: 5 * 1024 * 1024, // 5MB limit
   },
   fileFilter: (_req, file, cb) => {
-    if (ALLOWED_MIMETYPES.includes(file.mimetype)) {
+    const ext = file.originalname.toLowerCase();
+    if (
+      ALLOWED_MIMETYPES.includes(file.mimetype) ||
+      ext.endsWith('.csv') ||
+      ext.endsWith('.xlsx') ||
+      ext.endsWith('.xls')
+    ) {
       cb(null, true);
     } else {
       cb(new Error('Only Excel (.xlsx/.xls) and CSV files are accepted'));
     }
   },
 });
+
+// CSV parser helper supporting quoted fields, BOM, and CRLF/LF
+function parseCsvRows(buffer: Buffer): unknown[][] {
+  const text = buffer.toString('utf8').replace(/^\uFEFF/, '');
+  const rows: unknown[][] = [];
+  let currentRow: string[] = [];
+  let currentField = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    const next = text[i + 1];
+
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        currentField += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        currentField += ch;
+      }
+    } else {
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        currentRow.push(currentField.trim());
+        currentField = '';
+      } else if (ch === '\r' && next === '\n') {
+        currentRow.push(currentField.trim());
+        rows.push(currentRow);
+        currentRow = [];
+        currentField = '';
+        i++;
+      } else if (ch === '\n' || ch === '\r') {
+        currentRow.push(currentField.trim());
+        rows.push(currentRow);
+        currentRow = [];
+        currentField = '';
+      } else {
+        currentField += ch;
+      }
+    }
+  }
+
+  if (currentField.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentField.trim());
+    rows.push(currentRow);
+  }
+
+  return rows.filter((row) => row.some((cell) => String(cell ?? '').trim() !== ''));
+}
 
 // Zod schema for a single portfolio row (for manual upload validation)
 const portfolioRowSchema = z
@@ -128,57 +189,82 @@ router.post(
   upload.single('file'),
   async (req: AuthenticatedRequest, res: Response, next) => {
     try {
-      const { assessmentId } = req.body;
-      if (!assessmentId) {
-        return next(ApiError.badRequest('assessmentId is required'));
-      }
-
       const file = req.file;
       if (!file) {
-        return next(ApiError.badRequest('Excel file is required'));
+        return next(ApiError.badRequest('Excel or CSV file is required'));
       }
 
-      // Check assessment existence and ownership
-      const assessment = await prisma.assessment.findUnique({
-        where: { id: assessmentId },
-      });
-
-      if (!assessment || assessment.userId !== req.user!.id) {
-        res.status(403).json({
-          success: false,
-          error: 'Forbidden: You do not own this assessment',
+      // Resolve assessmentId (or auto-fetch/create default assessment if omitted)
+      let resolvedAssessmentId: string | undefined = req.body.assessmentId;
+      if (resolvedAssessmentId) {
+        const assessment = await prisma.assessment.findUnique({
+          where: { id: resolvedAssessmentId },
         });
-        return;
-      }
-
-      // Read and parse Excel file
-      let workbook: ExcelJS.Workbook;
-      try {
-        workbook = new ExcelJS.Workbook();
-        // @ts-ignore - file.buffer is Buffer<ArrayBufferLike> but ExcelJS expects Buffer
-        await workbook.xlsx.load(file.buffer);
-      } catch {
-        res.status(400).json({
-          success: false,
-          error: 'Invalid file format. Please upload an Excel (.xlsx) file.',
+        if (!assessment || assessment.userId !== req.user!.id) {
+          res.status(403).json({
+            success: false,
+            error: 'Forbidden: You do not own this assessment',
+          });
+          return;
+        }
+      } else {
+        const latestAssessment = await prisma.assessment.findFirst({
+          where: { userId: req.user!.id },
+          orderBy: { createdAt: 'desc' },
         });
-        return;
+        if (latestAssessment) {
+          resolvedAssessmentId = latestAssessment.id;
+        } else {
+          const defaultAssessment = await prisma.assessment.create({
+            data: {
+              userId: req.user!.id,
+              age: 30,
+              goal: 'WEALTH_CREATION',
+            },
+          });
+          resolvedAssessmentId = defaultAssessment.id;
+        }
       }
 
-      const worksheet = workbook.worksheets[0];
-      if (!worksheet) {
-        return next(ApiError.badRequest('Excel sheet is empty'));
-      }
+      // Read and parse CSV or Excel file
+      const isCsv =
+        file.originalname.toLowerCase().endsWith('.csv') ||
+        file.mimetype === 'text/csv' ||
+        file.mimetype === 'application/csv' ||
+        file.mimetype === 'text/plain';
 
-      // Read sheet as a 2D array of raw values to retain column order
-      const rawRows: unknown[][] = [];
-      worksheet.eachRow({ includeEmpty: true }, (row) => {
-        const rowData: unknown[] = [];
-        row.eachCell({ includeEmpty: true }, (cell) => {
-          rowData.push(cell.value);
+      let rawRows: unknown[][] = [];
+
+      if (isCsv) {
+        rawRows = parseCsvRows(file.buffer);
+      } else {
+        let workbook: ExcelJS.Workbook;
+        try {
+          workbook = new ExcelJS.Workbook();
+          // @ts-ignore - file.buffer is Buffer<ArrayBufferLike> but ExcelJS expects Buffer
+          await workbook.xlsx.load(file.buffer);
+        } catch {
+          res.status(400).json({
+            success: false,
+            error: 'Invalid file format. Please upload a valid Excel (.xlsx) or CSV (.csv) file.',
+          });
+          return;
+        }
+
+        const worksheet = workbook.worksheets[0];
+        if (!worksheet) {
+          return next(ApiError.badRequest('Excel sheet is empty'));
+        }
+
+        // Read sheet as a 2D array of raw values to retain column order
+        worksheet.eachRow({ includeEmpty: true }, (row) => {
+          const rowData: unknown[] = [];
+          row.eachCell({ includeEmpty: true }, (cell) => {
+            rowData.push(cell.value);
+          });
+          rawRows.push(rowData);
         });
-        rawRows.push(rowData);
-      });
+      }
 
       if (rawRows.length === 0) {
         return next(ApiError.badRequest('Excel sheet is empty'));
@@ -353,14 +439,15 @@ router.post(
 
         // Validate Investment Type
         let type: FundType;
-        if (rawType === 'SIP') {
+        const upperType = rawType.toUpperCase();
+        if (upperType === 'SIP') {
           type = FundType.SIP;
-        } else if (rawType === 'Lumpsum') {
+        } else if (upperType === 'LUMPSUM') {
           type = FundType.LUMPSUM;
         } else {
           res.status(400).json({
             success: false,
-            error: `Row ${i + 2}: Investment Type must be exactly "SIP" or "Lumpsum"`,
+            error: `Row ${i + 2}: Investment Type must be "SIP" or "Lumpsum"`,
           });
           return;
         }
@@ -455,7 +542,7 @@ router.post(
         const portfolio = await tx.portfolio.create({
           data: {
             userId: req.user!.id,
-            assessmentId,
+            assessmentId: resolvedAssessmentId!,
             uploadType: UploadType.EXCEL,
           },
         });
@@ -474,7 +561,11 @@ router.post(
           data: rowsData,
         });
 
-        return { portfolioId: portfolio.id, rowCount: rowsData.length };
+        return {
+          portfolioId: portfolio.id,
+          assessmentId: resolvedAssessmentId!,
+          rowCount: rowsData.length,
+        };
       });
 
       res.status(201).json({
@@ -636,6 +727,79 @@ router.get(
       res.json({
         success: true,
         data: responseData,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+// GET /api/portfolio/valuation-history
+router.get(
+  '/valuation-history',
+  authMiddleware,
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const user = req.user!;
+
+      const orConditions: any[] = [];
+      if (user.pan) {
+        orConditions.push({ pan: { equals: user.pan.trim(), mode: 'insensitive' } });
+      }
+      if (user.email) {
+        orConditions.push({ email: { equals: user.email.trim(), mode: 'insensitive' } });
+      }
+      if (user.name) {
+        orConditions.push({ name: { equals: user.name.trim(), mode: 'insensitive' } });
+      }
+
+      const clientMatch =
+        orConditions.length > 0
+          ? await prisma.existingClient.findFirst({
+              where: { OR: orConditions },
+              include: { folios: true },
+            })
+          : null;
+
+      if (!clientMatch || !clientMatch.folios || clientMatch.folios.length === 0) {
+        return res.json({ success: true, data: [] });
+      }
+
+      // Parse firstInvestmentDate (supports DD-MM-YYYY, DD/MM/YYYY, or ISO)
+      let startDate = clientMatch.createdAt;
+      if (clientMatch.firstInvestmentDate) {
+        const raw = clientMatch.firstInvestmentDate.trim();
+        const m = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+        if (m) {
+          const parsed = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+          if (!isNaN(parsed.getTime())) startDate = parsed;
+        } else {
+          const parsed = new Date(raw);
+          if (!isNaN(parsed.getTime())) startDate = parsed;
+        }
+      }
+
+      const totalInvested =
+        clientMatch.purchaseValue ||
+        clientMatch.folios.reduce((s, f) => s + (f.purchaseValue || 0), 0);
+      const currentAum =
+        clientMatch.aum ||
+        clientMatch.folios.reduce((s, f) => s + (f.aum || 0), 0);
+
+      const history = await reconstructPortfolioValuationHistory(
+        clientMatch.folios.map((f) => ({
+          schemeName: f.schemeName || '',
+          units: f.units || 0,
+        })),
+        startDate,
+        totalInvested,
+        currentAum,
+        (req as any).id,
+      );
+
+      res.json({
+        success: true,
+        data: history,
       });
     } catch (error) {
       next(error);

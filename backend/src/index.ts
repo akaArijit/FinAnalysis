@@ -5,8 +5,8 @@ import swaggerUi from 'swagger-ui-express';
 import { LRUCache } from 'lru-cache';
 
 dotenv.config();
-if (!process.env.JWT_SECRET) {
-  dotenv.config({ path: path.resolve(__dirname, '../../.env') });
+if (!process.env.JWT_SECRET || !process.env.DATABASE_URL || process.env.DATABASE_URL.includes('ep-xxx')) {
+  dotenv.config({ path: path.resolve(__dirname, '../../.env'), override: true });
 }
 import { initSentry } from './lib/sentry';
 import express from 'express';
