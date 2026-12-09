@@ -154,12 +154,22 @@ export function UsersTab() {
     updateMutation.mutate({ userId, role });
   };
 
-  if (!pagination) return null;
-
   const columns = createColumns(selectUserForDetails, handleRoleChange);
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div>
+          <h1 className="text-3xl font-bold font-clash text-neutral-900">Users</h1>
+          <p className="text-neutral-500 mt-1">Manage registered users, roles, and activity</p>
+        </div>
+        {apiPagination && (
+          <span className="text-xs font-mono font-semibold text-neutral-600 bg-white border border-neutral-200 px-3 py-1.5 rounded-full self-start">
+            Total Users: {apiPagination.total}
+          </span>
+        )}
+      </div>
+
       <div className="flex flex-col md:flex-row gap-4 justify-between items-stretch">
         <div className="flex-1 relative w-full">
           <Search className="w-4 h-4 text-neutral-400 absolute left-4 top-1/2 -translate-y-1/2" />
@@ -206,6 +216,60 @@ export function UsersTab() {
           onRowClick={selectUserForDetails}
         />
       </div>
+
+      <DetailDrawer
+        isOpen={Boolean(selectedUser)}
+        onClose={() => setSelectedUser(null)}
+        title={selectedUser?.name || 'User Details'}
+        subtitle={selectedUser?.email}
+      >
+        {selectedUser && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-2 gap-4">
+              <div className="p-3.5 bg-neutral-50 rounded-xl border border-neutral-200">
+                <p className="text-[11px] font-semibold text-neutral-500 uppercase">Role</p>
+                <p className="text-sm font-bold text-neutral-900 mt-1">{selectedUser.role}</p>
+              </div>
+              <div className="p-3.5 bg-neutral-50 rounded-xl border border-neutral-200">
+                <p className="text-[11px] font-semibold text-neutral-500 uppercase">Registered</p>
+                <p className="text-sm font-semibold text-neutral-900 mt-1">
+                  {new Date(selectedUser.createdAt).toLocaleDateString(undefined, {
+                    year: 'numeric',
+                    month: 'short',
+                    day: 'numeric',
+                  })}
+                </p>
+              </div>
+              <div className="p-3.5 bg-neutral-50 rounded-xl border border-neutral-200">
+                <p className="text-[11px] font-semibold text-neutral-500 uppercase">Phone</p>
+                <p className="text-sm font-mono text-neutral-900 mt-1">{selectedUser.phone || 'N/A'}</p>
+              </div>
+              <div className="p-3.5 bg-neutral-50 rounded-xl border border-neutral-200">
+                <p className="text-[11px] font-semibold text-neutral-500 uppercase">PAN</p>
+                <p className="text-sm font-mono uppercase text-neutral-900 mt-1">{selectedUser.pan || 'N/A'}</p>
+              </div>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-500 mb-3">Activity Summary</h3>
+              <div className="grid grid-cols-3 gap-3">
+                <div className="p-3 bg-white border border-neutral-200 rounded-xl text-center">
+                  <p className="text-xl font-bold text-neutral-900">{selectedUser._count?.assessments || 0}</p>
+                  <p className="text-[11px] text-neutral-500 mt-0.5">Assessments</p>
+                </div>
+                <div className="p-3 bg-white border border-neutral-200 rounded-xl text-center">
+                  <p className="text-xl font-bold text-neutral-900">{selectedUser._count?.portfolios || 0}</p>
+                  <p className="text-[11px] text-neutral-500 mt-0.5">Portfolios</p>
+                </div>
+                <div className="p-3 bg-white border border-neutral-200 rounded-xl text-center">
+                  <p className="text-xl font-bold text-neutral-900">{selectedUser._count?.leads || 0}</p>
+                  <p className="text-[11px] text-neutral-500 mt-0.5">Leads</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </DetailDrawer>
     </div>
   );
 }

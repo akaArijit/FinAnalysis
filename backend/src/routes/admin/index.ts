@@ -8,6 +8,7 @@ import availabilityRouter from './availability';
 import valuationsRouter from './valuations';
 import aumRouter from './aum';
 import liveSessionsRouter from './live-sessions';
+import settingsRouter from './settings';
 
 const router = Router();
 
@@ -20,5 +21,6 @@ router.use('/', availabilityRouter);
 router.use('/', valuationsRouter);
 router.use('/aum', aumRouter);
 router.use('/live-sessions', liveSessionsRouter);
+router.use('/settings', settingsRouter);
 
 export default router;

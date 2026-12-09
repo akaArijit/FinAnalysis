@@ -6,6 +6,7 @@ import { Search, Filter, ChevronDown, ChevronUp, RefreshCw, Eye, Download, Plus,
 import { cn } from '@/lib/utils';
 import { useAdminExistingClients, useAdminUploadExistingClients, useAdminDeleteExistingClient, useAdminClearExistingClients } from '@/lib/api-hooks';
 import { DetailDrawer } from '@/components/admin/DetailDrawer';
+import { ConfirmModal } from '@/components/admin/ConfirmModal';
 import { UploadZone } from '@/components/admin/UploadZone';
 import type { ExistingClientData } from '@/lib/api-client';
 
@@ -236,13 +237,17 @@ export function ExistingClientsTab() {
   };
 
   const handleDeleteExistingClient = (id: string) => {
-    setDeletingClient(true);
     setShowConfirmModal({
       isOpen: true,
       title: 'Delete Existing Client',
       message: 'Are you sure you want to delete this existing client record? This action is permanent.',
       danger: true,
-      onConfirm: () => deleteMutation.mutate(id),
+      onConfirm: () => {
+        setDeletingClient(true);
+        deleteMutation.mutate(id);
+        setSelectedExistingClient(null);
+        setShowConfirmModal(null);
+      },
     });
   };
 
@@ -250,12 +255,34 @@ export function ExistingClientsTab() {
     setSelectedExistingClient(client);
   };
 
-  if (!pagination) return null;
-
   const columns = createColumns(handleViewFolios);
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-3xl font-bold font-clash text-neutral-900">Existing Clients</h1>
+          <p className="text-neutral-500 mt-1">Import, search, and inspect existing client records and folios</p>
+        </div>
+        <div className="flex items-center gap-3">
+          {apiPagination && (
+            <span className="text-xs font-mono font-semibold text-neutral-600 bg-white border border-neutral-200 px-3 py-1.5 rounded-full">
+              Total Clients: {apiPagination.total}
+            </span>
+          )}
+          {clients.length > 0 && (
+            <button
+              type="button"
+              onClick={handleClearExistingClients}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 rounded-xl transition cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Clear All
+            </button>
+          )}
+        </div>
+      </div>
+
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
         <div className="border border-dashed border-neutral-300 bg-white hover:border-neutral-900 transition-colors duration-300 rounded-2xl p-6 flex flex-col items-center justify-center text-center relative min-h-[140px]">
           {uploadingExistingClientFile ? (
@@ -331,6 +358,98 @@ export function ExistingClientsTab() {
           />
         </div>
       </div>
+
+      <DetailDrawer
+        isOpen={Boolean(selectedExistingClient)}
+        onClose={() => setSelectedExistingClient(null)}
+        title={`${selectedExistingClient?.title ? `${selectedExistingClient.title} ` : ''}${selectedExistingClient?.name || 'Client Details'}`}
+        subtitle={selectedExistingClient?.pan ? `PAN: ${selectedExistingClient.pan}` : selectedExistingClient?.email || undefined}
+      >
+        {selectedExistingClient && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-2 gap-4">
+              <div className="p-3.5 bg-neutral-50 rounded-xl border border-neutral-200">
+                <p className="text-[11px] font-semibold text-neutral-500 uppercase">Email</p>
+                <p className="text-sm font-mono text-neutral-900 mt-1 break-all">{selectedExistingClient.email || 'N/A'}</p>
+              </div>
+              <div className="p-3.5 bg-neutral-50 rounded-xl border border-neutral-200">
+                <p className="text-[11px] font-semibold text-neutral-500 uppercase">Phone</p>
+                <p className="text-sm font-mono text-neutral-900 mt-1">{selectedExistingClient.mobile || 'N/A'}</p>
+              </div>
+              <div className="p-3.5 bg-neutral-50 rounded-xl border border-neutral-200">
+                <p className="text-[11px] font-semibold text-neutral-500 uppercase">AUM</p>
+                <p className="text-sm font-mono font-bold text-neutral-900 mt-1">
+                  {selectedExistingClient.aum !== null && selectedExistingClient.aum !== undefined
+                    ? `₹${selectedExistingClient.aum.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+                    : 'N/A'}
+                </p>
+              </div>
+              <div className="p-3.5 bg-neutral-50 rounded-xl border border-neutral-200">
+                <p className="text-[11px] font-semibold text-neutral-500 uppercase">Purchase Value</p>
+                <p className="text-sm font-mono text-neutral-900 mt-1">
+                  {selectedExistingClient.purchaseValue !== null && selectedExistingClient.purchaseValue !== undefined
+                    ? `₹${selectedExistingClient.purchaseValue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+                    : 'N/A'}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-500 mb-3">
+                Folios ({selectedExistingClient.folios?.length || 0})
+              </h3>
+              {selectedExistingClient.folios && selectedExistingClient.folios.length > 0 ? (
+                <div className="space-y-2.5">
+                  {selectedExistingClient.folios.map((folio) => (
+                    <div key={folio.id} className="p-3.5 bg-white border border-neutral-200 rounded-xl">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-bold text-neutral-900">{folio.folioNumber || 'N/A'}</span>
+                        {folio.currentValue !== null && folio.currentValue !== undefined && (
+                          <span className="font-mono text-xs font-semibold text-neutral-700">
+                            ₹{folio.currentValue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                          </span>
+                        )}
+                      </div>
+                      {folio.schemeName && (
+                        <p className="text-xs text-neutral-600 mt-1">{folio.schemeName}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-neutral-500">No folios linked to this client.</p>
+              )}
+            </div>
+
+            <div className="pt-4 border-t border-neutral-200 flex justify-end">
+              <button
+                type="button"
+                onClick={() => handleDeleteExistingClient(selectedExistingClient.id)}
+                disabled={deletingClient}
+                className="inline-flex items-center gap-2 px-4 py-2 bg-red-600 text-white rounded-xl text-xs font-semibold hover:bg-red-700 transition disabled:opacity-50 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete Client Record
+              </button>
+            </div>
+          </div>
+        )}
+      </DetailDrawer>
+
+      {showConfirmModal && (
+        <ConfirmModal
+          isOpen={showConfirmModal.isOpen}
+          title={showConfirmModal.title}
+          message={showConfirmModal.message}
+          danger={showConfirmModal.danger}
+          confirmText="Confirm"
+          onConfirm={() => {
+            showConfirmModal.onConfirm();
+            setShowConfirmModal(null);
+          }}
+          onClose={() => setShowConfirmModal(null)}
+        />
+      )}
     </div>
   );
 }
