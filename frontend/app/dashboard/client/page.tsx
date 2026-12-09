@@ -850,8 +850,8 @@ export default function ClientDashboard() {
     setApiLoading(true);
     setStatusMsg('Signing out...');
     try {
-      await csrfFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
-    } catch {}
+      await csrfFetch('/api/auth/logout', { method: 'POST' }).catch(() => { });
+    } catch { }
 
     localStorage.removeItem('token');
     localStorage.removeItem('user');
@@ -1012,7 +1012,7 @@ export default function ClientDashboard() {
   // Authenticated Redesigned Dashboard View - Direct alignment with reference sketch & website DNA (No navbar, no sidebar)
   return (
     <div className="relative min-h-screen bg-white text-slate-900 font-sans selection:bg-slate-900 selection:text-white pb-16">
-      
+
       {/* 1. Live Blue & White Ambient Background - Client Dashboard Only */}
       <div className="fixed inset-0 z-0 pointer-events-none select-none">
         <ClientDashboardBg />
@@ -1028,7 +1028,7 @@ export default function ClientDashboard() {
 
       {/* 3. Main Dashboard Workspace Content - Centered Canvas Matching Sketch Layout */}
       <main className="relative z-10 max-w-4xl lg:max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6 sm:space-y-7">
-        
+
         {/* Top Navigation Header - Aligned with FinAnalysis Homepage DNA */}
         <header className="w-full max-w-[1440px] mx-auto rounded-2xl border border-[#E6ECF4] bg-[#F8FBFF]/90 backdrop-blur-md shadow-[0_2px_16px_rgba(23,32,51,0.04)] px-4 sm:px-6 py-3 sm:py-0 sm:min-h-[80px] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           {/* Left: Brand Logo, Name & Workspace Badge */}
@@ -1515,11 +1515,10 @@ export default function ClientDashboard() {
                     <button
                       key={opt.value}
                       onClick={() => setQuizLifeStage(opt.value)}
-                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${
-                        quizLifeStage === opt.value
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                      }`}
+                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${quizLifeStage === opt.value
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
                     >
                       {opt.label}
                     </button>
@@ -1546,11 +1545,10 @@ export default function ClientDashboard() {
                     <button
                       key={g.value}
                       onClick={() => setQuizGoal(g.value)}
-                      className={`w-full p-3 rounded-xl border text-xs text-left transition cursor-pointer ${
-                        quizGoal === g.value
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                      }`}
+                      className={`w-full p-3 rounded-xl border text-xs text-left transition cursor-pointer ${quizGoal === g.value
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
                     >
                       <div className="font-bold">{g.label}</div>
                       <div className={`text-[10px] mt-0.5 ${quizGoal === g.value ? 'text-slate-300' : 'text-slate-400'}`}>
@@ -1578,11 +1576,10 @@ export default function ClientDashboard() {
                     <button
                       key={opt.value}
                       onClick={() => setQuizInvestmentTenure(opt.value)}
-                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${
-                        quizInvestmentTenure === opt.value
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                      }`}
+                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${quizInvestmentTenure === opt.value
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
                     >
                       {opt.label}
                     </button>
@@ -1607,11 +1604,10 @@ export default function ClientDashboard() {
                     <button
                       key={opt.value}
                       onClick={() => setQuizMonthlyInvestment(opt.value)}
-                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${
-                        quizMonthlyInvestment === opt.value
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                      }`}
+                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${quizMonthlyInvestment === opt.value
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
                     >
                       {opt.label}
                     </button>
@@ -1636,11 +1632,10 @@ export default function ClientDashboard() {
                     <button
                       key={opt.value}
                       onClick={() => setQuizEmergencyFund(opt.value)}
-                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${
-                        quizEmergencyFund === opt.value
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                      }`}
+                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${quizEmergencyFund === opt.value
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
                     >
                       {opt.label}
                     </button>
