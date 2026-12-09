@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 
 import ChatbotWidget from '@/components/ChatbotWidget';
-import SoftBoxBlurBg from '@/components/SoftBoxBlurBg';
+import ClientDashboardBg from '@/components/client-dashboard/ClientDashboardBg';
 import { useUser, useClerk } from '@clerk/nextjs';
 import ConnectAdvisorSection from '@/components/client-dashboard/ConnectAdvisorSection';
 import PortfolioOverviewSection, { ValuationHistoryPoint } from '@/components/client-dashboard/PortfolioOverviewSection';
@@ -850,8 +850,8 @@ export default function ClientDashboard() {
     setApiLoading(true);
     setStatusMsg('Signing out...');
     try {
-      await csrfFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
-    } catch {}
+      await csrfFetch('/api/auth/logout', { method: 'POST' }).catch(() => { });
+    } catch { }
 
     localStorage.removeItem('token');
     localStorage.removeItem('user');
@@ -1011,11 +1011,11 @@ export default function ClientDashboard() {
 
   // Authenticated Redesigned Dashboard View - Direct alignment with reference sketch & website DNA (No navbar, no sidebar)
   return (
-    <div className="relative min-h-screen bg-[#f2f0ef] text-slate-900 font-sans selection:bg-slate-900 selection:text-white pb-16">
-      
-      {/* 1. Ambient Background - Website Signature DNA */}
+    <div className="relative min-h-screen bg-white text-slate-900 font-sans selection:bg-slate-900 selection:text-white pb-16">
+
+      {/* 1. Live Blue & White Ambient Background - Client Dashboard Only */}
       <div className="fixed inset-0 z-0 pointer-events-none select-none">
-        <SoftBoxBlurBg />
+        <ClientDashboardBg />
       </div>
 
       {/* 2. Global Status Notifications */}
@@ -1028,58 +1028,90 @@ export default function ClientDashboard() {
 
       {/* 3. Main Dashboard Workspace Content - Centered Canvas Matching Sketch Layout */}
       <main className="relative z-10 max-w-4xl lg:max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6 sm:space-y-7">
-        
-        {/* Top Utility Header Strip */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200/80">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[#0B132B] text-white flex items-center justify-center font-clash font-extrabold text-base shadow-sm">
-              F
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-clash font-extrabold text-slate-900 text-sm tracking-wider">
-                  FINALYSIS
-                </span>
-                <span className="text-[10px] font-mono text-blue-700 bg-blue-100/80 px-2 py-0.5 rounded-md font-bold">
-                  Client Workspace
-                </span>
+
+        {/* Top Navigation Header - Aligned with FinAnalysis Homepage DNA */}
+        <header className="w-full max-w-[1440px] mx-auto rounded-2xl border border-[#E6ECF4] bg-[#F8FBFF]/90 backdrop-blur-md shadow-[0_2px_16px_rgba(23,32,51,0.04)] px-4 sm:px-6 py-3 sm:py-0 sm:min-h-[80px] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {/* Left: Brand Logo, Name & Workspace Badge */}
+          <div className="flex items-center justify-between sm:justify-start gap-3">
+            <div className="flex items-center gap-3">
+              <img
+                src="/image.png"
+                alt="FinAnalysis Logo"
+                className="w-10 h-10 rounded-xl object-cover shrink-0 border border-[#E6ECF4] bg-white shadow-xs"
+              />
+              <div className="flex flex-col">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-clash font-semibold text-[#172033] text-sm sm:text-base tracking-[0.3px]">
+                    FINALYSIS
+                  </span>
+                  <span className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#2563EB] bg-blue-50 border border-blue-100 px-2.5 py-0.5 rounded-full">
+                    CLIENT WORKSPACE
+                  </span>
+                </div>
+                {/* Mobile Client Identity */}
+                <div className="sm:hidden mt-0.5 flex items-center gap-2 text-[11px] text-[#7B8798]">
+                  <span>
+                    Welcome, <strong className="font-semibold text-[#172033]">{userData?.name || 'Investor'}</strong>
+                  </span>
+                  {(userData?.pan || existingClientData?.pan) && (() => {
+                    const rawPan = String(userData?.pan || existingClientData?.pan).trim();
+                    const maskedPan = rawPan.length > 4 ? `${'•'.repeat(rawPan.length - 4)}${rawPan.slice(-4)}` : rawPan;
+                    return <span className="font-mono">• PAN: {maskedPan}</span>;
+                  })()}
+                </div>
               </div>
-              <p className="text-[11px] text-slate-500 font-sans">
-                Welcome, <strong className="text-slate-800">{userData?.name || 'Investor'}</strong>
-                {userData?.pan && (
-                  <span className="font-mono text-slate-400 ml-1.5">• PAN: {userData.pan}</span>
-                )}
-              </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          {/* Center: Authenticated Client Identity (Desktop/Tablet) */}
+          <div className="hidden sm:flex flex-col items-start md:items-center justify-center min-w-0">
+            <span className="text-xs font-medium text-[#172033] truncate max-w-[240px]">
+              Welcome, <strong className="font-semibold">{userData?.name || 'Investor'}</strong>
+            </span>
+            {(userData?.pan || existingClientData?.pan) && (() => {
+              const rawPan = String(userData?.pan || existingClientData?.pan).trim();
+              const maskedPan = rawPan.length > 4 ? `${'•'.repeat(rawPan.length - 4)}${rawPan.slice(-4)}` : rawPan;
+              return (
+                <span className="text-[11px] font-mono text-[#7B8798] tracking-wide">
+                  PAN: {maskedPan}
+                </span>
+              );
+            })()}
+          </div>
+
+          {/* Right: Primary & Secondary Actions */}
+          <div className="flex items-center justify-end gap-2 shrink-0">
             <button
+              type="button"
               onClick={() => setShowBookingModal(true)}
-              className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+              className="h-9 px-3.5 rounded-xl bg-[#2563EB] hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30 text-white font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs whitespace-nowrap"
             >
               <Calendar className="w-3.5 h-3.5" />
               <span>Book Review</span>
             </button>
 
             <button
+              type="button"
               onClick={fetchClientData}
               disabled={apiLoading}
-              title="Refresh Portfolio Telemetry"
-              className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition cursor-pointer shadow-xs disabled:opacity-50"
+              title="Refresh portfolio data"
+              aria-label="Refresh portfolio data"
+              className="w-9 h-9 rounded-full border border-[#E6ECF4] bg-white hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-[#172033] flex items-center justify-center transition cursor-pointer disabled:opacity-50 shrink-0"
             >
-              <RotateCw className={`w-3.5 h-3.5 ${apiLoading ? 'animate-spin text-blue-600' : ''}`} />
+              <RotateCw className={`w-3.5 h-3.5 ${apiLoading ? 'animate-spin text-[#2563EB]' : 'text-[#7B8798]'}`} />
             </button>
 
             <button
+              type="button"
               onClick={() => setShowLogoutWarning(true)}
-              className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+              aria-label="Sign Out"
+              className="h-9 px-3 sm:px-3.5 rounded-xl border border-[#E6ECF4] bg-white hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-[#172033] font-medium text-xs flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
             >
-              <LogOut className="w-3.5 h-3.5 text-slate-500" />
+              <LogOut className="w-3.5 h-3.5 text-[#7B8798]" />
               <span className="hidden sm:inline">Sign Out</span>
             </button>
           </div>
-        </div>
+        </header>
 
         {/* Global Error Banner */}
         {error && (
@@ -1107,6 +1139,11 @@ export default function ClientDashboard() {
               scoreReport={scoreReport}
               valuationHistory={valuationHistory}
               transactions={unifiedHoldings.map((h) => ({ date: h.startDate, invested: h.invested }))}
+              holdings={unifiedHoldings.map((h) => ({
+                schemeName: h.schemeName,
+                invested: h.invested,
+                currentValue: h.currentValue,
+              }))}
             />
 
             {/* Section 1.5: 5-Dimension Portfolio Analysis Scorecard & Insights */}
@@ -1478,11 +1515,10 @@ export default function ClientDashboard() {
                     <button
                       key={opt.value}
                       onClick={() => setQuizLifeStage(opt.value)}
-                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${
-                        quizLifeStage === opt.value
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                      }`}
+                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${quizLifeStage === opt.value
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
                     >
                       {opt.label}
                     </button>
@@ -1509,11 +1545,10 @@ export default function ClientDashboard() {
                     <button
                       key={g.value}
                       onClick={() => setQuizGoal(g.value)}
-                      className={`w-full p-3 rounded-xl border text-xs text-left transition cursor-pointer ${
-                        quizGoal === g.value
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                      }`}
+                      className={`w-full p-3 rounded-xl border text-xs text-left transition cursor-pointer ${quizGoal === g.value
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
                     >
                       <div className="font-bold">{g.label}</div>
                       <div className={`text-[10px] mt-0.5 ${quizGoal === g.value ? 'text-slate-300' : 'text-slate-400'}`}>
@@ -1541,11 +1576,10 @@ export default function ClientDashboard() {
                     <button
                       key={opt.value}
                       onClick={() => setQuizInvestmentTenure(opt.value)}
-                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${
-                        quizInvestmentTenure === opt.value
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                      }`}
+                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${quizInvestmentTenure === opt.value
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
                     >
                       {opt.label}
                     </button>
@@ -1570,11 +1604,10 @@ export default function ClientDashboard() {
                     <button
                       key={opt.value}
                       onClick={() => setQuizMonthlyInvestment(opt.value)}
-                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${
-                        quizMonthlyInvestment === opt.value
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                      }`}
+                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${quizMonthlyInvestment === opt.value
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
                     >
                       {opt.label}
                     </button>
@@ -1599,11 +1632,10 @@ export default function ClientDashboard() {
                     <button
                       key={opt.value}
                       onClick={() => setQuizEmergencyFund(opt.value)}
-                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${
-                        quizEmergencyFund === opt.value
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                      }`}
+                      className={`w-full p-3 rounded-xl border text-xs font-medium text-left transition cursor-pointer ${quizEmergencyFund === opt.value
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
                     >
                       {opt.label}
                     </button>

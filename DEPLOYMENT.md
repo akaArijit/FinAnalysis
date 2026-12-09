@@ -42,6 +42,12 @@
 | Variable | Required | Description |
 |----------|----------|-------------|
 | NEXT_PUBLIC_API_URL | Yes | Backend API URL |
+| NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY | Yes | Clerk Publishable Key (`pk_live_...` or `pk_test_...`) |
+| CLERK_SECRET_KEY | Yes | Clerk Secret Key (`sk_live_...` or `sk_test_...`) |
+| NEXT_PUBLIC_CLERK_SIGN_IN_URL | No | `/sign-in` |
+| NEXT_PUBLIC_CLERK_SIGN_UP_URL | No | `/sign-up` |
+| NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL | No | `/` |
+| NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL | No | `/` |
 | NODE_ENV | Yes | `production` |
 
 ## Render Deployment (Backend)
