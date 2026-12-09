@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   TrendingUp,
   TrendingDown,
@@ -29,6 +29,12 @@ export interface PortfolioTransactionPoint {
   invested: number;
 }
 
+export interface PortfolioSummaryHolding {
+  schemeName: string;
+  invested: number;
+  currentValue: number;
+}
+
 interface PortfolioOverviewProps {
   currentVal: number;
   investedVal: number;
@@ -41,6 +47,7 @@ interface PortfolioOverviewProps {
   scoreReport?: any;
   valuationHistory?: ValuationHistoryPoint[];
   transactions?: PortfolioTransactionPoint[];
+  holdings?: PortfolioSummaryHolding[];
 }
 
 interface ChartPoint {
@@ -89,8 +96,11 @@ export default function PortfolioOverviewSection({
   onOpenReassessModal,
   scoreReport,
   valuationHistory,
-  transactions
+  transactions,
+  holdings = []
 }: PortfolioOverviewProps) {
+  const [hoveredAllocIdx, setHoveredAllocIdx] = useState<number | null>(null);
+
   const totalGain = currentVal - investedVal;
   const returnPercentage = investedVal > 0 ? (totalGain / investedVal) * 100 : 0;
   const isPositive = totalGain >= 0;
@@ -220,6 +230,47 @@ export default function PortfolioOverviewSection({
     };
   }, [chartData]);
 
+  // Compute Portfolio Insights (best performing fund, total active holdings) & Allocation
+  const { bestPerformingFund, totalHoldingsCount, allocationItems } = useMemo(() => {
+    const activeHoldings = holdings.filter((h) => h.currentValue > 0 || h.invested > 0);
+    const uniqueNames = new Set(
+      activeHoldings.map((h) => h.schemeName.trim()).filter(Boolean),
+    );
+
+    let best: { schemeName: string; returnPct: number } | null = null;
+    for (const h of activeHoldings) {
+      if (h.invested > 0 && h.currentValue > 0) {
+        const ret = ((h.currentValue - h.invested) / h.invested) * 100;
+        if (!best || ret > best.returnPct) {
+          best = { schemeName: h.schemeName, returnPct: ret };
+        }
+      }
+    }
+
+    const allocPalette = ['#3988E8', '#8B9DB8', '#25865A', '#60A5FA', '#64748B', '#0EA5E9'];
+    const valuedHoldings = activeHoldings.filter((h) => h.currentValue > 0);
+    const totalActiveVal = valuedHoldings.reduce((s, h) => s + h.currentValue, 0);
+
+    const allocs =
+      totalActiveVal > 0
+        ? valuedHoldings
+            .slice()
+            .sort((a, b) => b.currentValue - a.currentValue)
+            .map((h, i) => ({
+              schemeName: h.schemeName,
+              currentValue: h.currentValue,
+              percentage: (h.currentValue / totalActiveVal) * 100,
+              color: allocPalette[i % allocPalette.length]!,
+            }))
+        : [];
+
+    return {
+      bestPerformingFund: best,
+      totalHoldingsCount: uniqueNames.size,
+      allocationItems: allocs,
+    };
+  }, [holdings]);
+
   // Explicitly compute 5 evenly distributed X-axis timestamps independent of dataset length
   const xTicks = useMemo(() => {
     if (chartData.length === 0) return [];
@@ -310,6 +361,119 @@ export default function PortfolioOverviewSection({
                   </span>
                 </div>
               </div>
+            </div>
+
+            {/* Portfolio Insights */}
+            <div className="pt-3.5 mt-1 border-t border-[#E9EEF5]">
+              <span className="text-[10px] font-mono uppercase tracking-widest text-[#8993A3] font-bold block mb-2.5">
+                Portfolio Insights
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl bg-slate-50/70 border border-[#E9EEF5] px-3 py-2.5 min-w-0">
+                  <span className="text-[9px] font-mono uppercase tracking-wider text-[#8993A3] block font-semibold">
+                    Best Performing Fund
+                  </span>
+                  {bestPerformingFund ? (
+                    <div className="mt-1 flex items-baseline justify-between gap-2 min-w-0">
+                      <span
+                        className="text-xs font-semibold text-slate-800 truncate"
+                        title={bestPerformingFund.schemeName}
+                      >
+                        {bestPerformingFund.schemeName}
+                      </span>
+                      <span
+                        className={`text-xs font-bold font-mono shrink-0 ${
+                          bestPerformingFund.returnPct >= 0 ? 'text-[#25865A]' : 'text-rose-600'
+                        }`}
+                      >
+                        {bestPerformingFund.returnPct >= 0 ? '+' : ''}
+                        {bestPerformingFund.returnPct.toFixed(2)}%
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="text-xs text-[#8993A3] font-mono mt-1 block">N/A</span>
+                  )}
+                </div>
+
+                <div className="rounded-xl bg-slate-50/70 border border-[#E9EEF5] px-3 py-2.5 min-w-0">
+                  <span className="text-[9px] font-mono uppercase tracking-wider text-[#8993A3] block font-semibold">
+                    Total Holdings
+                  </span>
+                  <span className="text-xs font-bold font-mono text-slate-900 mt-1 block">
+                    {totalHoldingsCount > 0
+                      ? `${totalHoldingsCount} Active ${totalHoldingsCount === 1 ? 'Scheme' : 'Schemes'}`
+                      : 'No Active Schemes'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Portfolio Allocation */}
+            <div className="pt-3.5 mt-3.5 border-t border-[#E9EEF5]">
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-[10px] font-mono uppercase tracking-widest text-[#8993A3] font-bold">
+                  Portfolio Allocation
+                </span>
+                {hoveredAllocIdx !== null && allocationItems[hoveredAllocIdx] && (
+                  <span className="text-[10px] font-mono text-slate-600 truncate">
+                    {formatINR(allocationItems[hoveredAllocIdx]!.currentValue)} (
+                    {allocationItems[hoveredAllocIdx]!.percentage.toFixed(1)}%)
+                  </span>
+                )}
+              </div>
+
+              {allocationItems.length > 0 ? (
+                <div className="space-y-2.5">
+                  {/* Segmented Bar */}
+                  <div className="w-full h-2.5 rounded-full overflow-hidden flex bg-[#E9EEF5] gap-0.5">
+                    {allocationItems.map((item, idx) => (
+                      <div
+                        key={idx}
+                        style={{
+                          width: `${item.percentage}%`,
+                          backgroundColor: item.color,
+                        }}
+                        className="h-full transition-opacity cursor-pointer hover:opacity-85"
+                        title={`${item.schemeName}: ${formatINR(item.currentValue)} (${item.percentage.toFixed(1)}%)`}
+                        onMouseEnter={() => setHoveredAllocIdx(idx)}
+                        onMouseLeave={() => setHoveredAllocIdx(null)}
+                      />
+                    ))}
+                  </div>
+
+                  {/* Compact Legend */}
+                  <div className="space-y-1.5">
+                    {allocationItems.map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-3 text-[11px] min-w-0"
+                        onMouseEnter={() => setHoveredAllocIdx(idx)}
+                        onMouseLeave={() => setHoveredAllocIdx(null)}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: item.color }}
+                          />
+                          <span
+                            className="text-slate-700 font-medium truncate"
+                            title={item.schemeName}
+                          >
+                            {item.schemeName}
+                          </span>
+                        </div>
+                        <span className="font-mono font-semibold text-slate-900 shrink-0 tabular-nums">
+                          {item.percentage.toFixed(1)}%
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[11px] text-[#8993A3] font-sans">
+                  No active fund allocation data available.
+                </p>
+              )}
             </div>
           </div>
 
