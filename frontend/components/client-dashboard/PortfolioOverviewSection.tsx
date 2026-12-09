@@ -1,16 +1,33 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   TrendingUp,
   TrendingDown,
-  Wallet,
-  ShieldCheck,
   FileSpreadsheet,
   PlusCircle,
-  Clock,
-  Sparkles
+  LineChart as LineChartIcon
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip
+} from 'recharts';
+
+export interface ValuationHistoryPoint {
+  date: string | Date;
+  portfolioValue?: number | null;
+  investedCapital?: number | null;
+}
+
+export interface PortfolioTransactionPoint {
+  date?: string | Date | null;
+  invested: number;
+}
 
 interface PortfolioOverviewProps {
   currentVal: number;
@@ -22,6 +39,43 @@ interface PortfolioOverviewProps {
   onOpenManualModal?: () => void;
   onOpenReassessModal?: () => void;
   scoreReport?: any;
+  valuationHistory?: ValuationHistoryPoint[];
+  transactions?: PortfolioTransactionPoint[];
+}
+
+interface ChartPoint {
+  timestamp: number;
+  dateLabel: string;
+  fullDate: string;
+  portfolioValue?: number | null;
+  investedCapital: number | null;
+  amountAdded?: number | null;
+}
+
+function parseDateSafe(raw?: string | Date | null): Date | null {
+  if (!raw) return null;
+  if (raw instanceof Date) return isNaN(raw.getTime()) ? null : raw;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  const ddmmyyyy = trimmed.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (ddmmyyyy) {
+    const d = new Date(Number(ddmmyyyy[3]), Number(ddmmyyyy[2]) - 1, Number(ddmmyyyy[1]));
+    return isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(trimmed);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function formatDateShort(d: Date): string {
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+}
+
+function formatMonthYear(d: Date): string {
+  return d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
+}
+
+function formatDateFull(d: Date): string {
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 export default function PortfolioOverviewSection({
@@ -33,7 +87,9 @@ export default function PortfolioOverviewSection({
   onOpenUploadModal,
   onOpenManualModal,
   onOpenReassessModal,
-  scoreReport
+  scoreReport,
+  valuationHistory,
+  transactions
 }: PortfolioOverviewProps) {
   const totalGain = currentVal - investedVal;
   const returnPercentage = investedVal > 0 ? (totalGain / investedVal) * 100 : 0;
@@ -41,24 +97,140 @@ export default function PortfolioOverviewSection({
 
   // Format currency in Indian Rupees
   const formatINR = (val: number) => {
-    return '₹' + val.toLocaleString('en-IN', {
+    return '₹' + Math.round(val).toLocaleString('en-IN', {
       maximumFractionDigits: 0,
     });
   };
 
-  // Semi-circle gauge calculation
-  // Radius = 95, Semi-circle perimeter = PI * 95 ≈ 298.45
-  const arcRadius = 95;
-  const arcLength = Math.PI * arcRadius;
-  const gaugePercent = React.useMemo(() => {
-    if (investedVal <= 0) return 40;
-    if (returnPercentage <= -20) return 5;
-    if (returnPercentage < 0) return Math.max(5, 20 + returnPercentage);
-    const scaled = 20 + Math.min(80, returnPercentage * 3.5);
-    return Math.min(98, Math.max(5, scaled));
-  }, [returnPercentage, investedVal]);
+  // Build cumulative invested capital timeline from actual recorded transaction dates
+  const investedTimeline = useMemo(() => {
+    if (!transactions || transactions.length === 0) {
+      return { points: [] as ChartPoint[], hasSingleTransactionDate: false };
+    }
+    const dated = transactions
+      .map((t) => ({ date: parseDateSafe(t.date), invested: Number(t.invested) || 0 }))
+      .filter((t): t is { date: Date; invested: number } => t.date !== null && t.invested > 0)
+      .sort((a, b) => a.date.getTime() - b.date.getTime());
 
-  const dashOffset = arcLength - (arcLength * gaugePercent) / 100;
+    if (dated.length === 0) {
+      return { points: [] as ChartPoint[], hasSingleTransactionDate: false };
+    }
+
+    // Group by calendar day and compute cumulative invested capital
+    const byDay = new Map<string, { timestamp: number; dateObj: Date; amount: number }>();
+    for (const item of dated) {
+      const key = `${item.date.getFullYear()}-${item.date.getMonth()}-${item.date.getDate()}`;
+      const existing = byDay.get(key);
+      if (existing) {
+        existing.amount += item.invested;
+      } else {
+        const dayDate = new Date(item.date.getFullYear(), item.date.getMonth(), item.date.getDate());
+        byDay.set(key, { timestamp: dayDate.getTime(), dateObj: dayDate, amount: item.invested });
+      }
+    }
+
+    let running = 0;
+    const points: ChartPoint[] = Array.from(byDay.values())
+      .sort((a, b) => a.timestamp - b.timestamp)
+      .map((entry) => {
+        running += entry.amount;
+        return {
+          timestamp: entry.timestamp,
+          dateLabel: formatDateShort(entry.dateObj),
+          fullDate: formatDateFull(entry.dateObj),
+          investedCapital: running,
+          amountAdded: entry.amount,
+        };
+      });
+
+    // If only a single transaction date exists in the past, extend cumulative invested capital
+    // flat to today so the constant invested capital renders as a continuous line rather than an isolated dot.
+    const hasSingleTransactionDate = points.length === 1;
+    if (hasSingleTransactionDate) {
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      if (today.getTime() > points[0].timestamp) {
+        points.push({
+          timestamp: today.getTime(),
+          dateLabel: formatDateShort(today),
+          fullDate: formatDateFull(today),
+          investedCapital: points[0].investedCapital,
+          amountAdded: 0,
+        });
+      }
+    }
+
+    return { points, hasSingleTransactionDate };
+  }, [transactions]);
+
+  // Build historical valuation series strictly from actual valuationHistory records
+  const valuationSeries = useMemo(() => {
+    if (!valuationHistory || valuationHistory.length === 0) return [];
+    return valuationHistory
+      .map((pt) => {
+        const d = parseDateSafe(pt.date);
+        if (!d || pt.portfolioValue === null || pt.portfolioValue === undefined) return null;
+        return {
+          timestamp: d.getTime(),
+          dateLabel: formatDateShort(d),
+          fullDate: formatDateFull(d),
+          portfolioValue: pt.portfolioValue,
+          investedCapital: pt.investedCapital ?? null,
+        };
+      })
+      .filter((pt): pt is NonNullable<typeof pt> => pt !== null)
+      .sort((a, b) => a.timestamp - b.timestamp);
+  }, [valuationHistory]);
+
+  const investedPoints = Array.isArray(investedTimeline) ? investedTimeline : investedTimeline.points;
+  const hasSingleTransactionDate = Array.isArray(investedTimeline) ? false : investedTimeline.hasSingleTransactionDate;
+
+  const hasValuationHistory = valuationSeries.length > 0;
+  const chartData: ChartPoint[] = hasValuationHistory ? valuationSeries : investedPoints;
+
+  // Compute dynamic Y-axis domain and 5 evenly spaced distinct INR ticks
+  const { yDomain, yTicks } = useMemo(() => {
+    if (chartData.length === 0) {
+      return { yDomain: [0, 100] as [number, number], yTicks: [0, 25, 50, 75, 100] };
+    }
+
+    const values: number[] = [];
+    for (const pt of chartData) {
+      if ('portfolioValue' in pt && typeof pt.portfolioValue === 'number' && !isNaN(pt.portfolioValue)) {
+        values.push(pt.portfolioValue);
+      }
+      if (typeof pt.investedCapital === 'number' && !isNaN(pt.investedCapital)) {
+        values.push(pt.investedCapital);
+      }
+    }
+
+    if (values.length === 0) {
+      return { yDomain: [0, 100] as [number, number], yTicks: [0, 25, 50, 75, 100] };
+    }
+
+    const rawMax = Math.max(...values, 0);
+    const maxVal = rawMax > 0 ? Math.ceil(rawMax * 1.1) : 100;
+    const step = maxVal / 4;
+    const ticks = Array.from({ length: 5 }, (_, i) => Math.round(step * i));
+    const uniqueTicks = Array.from(new Set(ticks));
+
+    return {
+      yDomain: [0, ticks[ticks.length - 1]] as [number, number],
+      yTicks: uniqueTicks,
+    };
+  }, [chartData]);
+
+  // Explicitly compute 5 evenly distributed X-axis timestamps independent of dataset length
+  const xTicks = useMemo(() => {
+    if (chartData.length === 0) return [];
+    if (chartData.length === 1) return [chartData[0]!.timestamp];
+    const minTs = chartData[0]!.timestamp;
+    const maxTs = chartData[chartData.length - 1]!.timestamp;
+    if (minTs >= maxTs) return [minTs];
+    const count = 5;
+    const step = (maxTs - minTs) / (count - 1);
+    return Array.from({ length: count }, (_, i) => Math.round(minTs + step * i));
+  }, [chartData]);
 
   return (
     <section id="overview" className="w-full space-y-4">
@@ -82,10 +254,10 @@ export default function PortfolioOverviewSection({
               )}
             </div>
 
-            {/* 3 Structured Metric Rows */}
+            {/* 2 Structured Metric Rows */}
             <div className="divide-y divide-slate-100/80 py-1">
-              {/* Row 1: Valuation & Gain */}
-              <div className="py-3.5 flex items-center justify-between">
+              {/* Row 1: Valuation, Gain & Absolute Return */}
+              <div className="py-4 flex items-start justify-between gap-4">
                 <div>
                   <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block font-semibold">
                     Current Portfolio
@@ -94,41 +266,33 @@ export default function PortfolioOverviewSection({
                     {formatINR(currentVal)}
                   </span>
                 </div>
-                <div className="text-right">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block font-semibold">
-                    Net P&amp;L
-                  </span>
-                  <div className={`text-base sm:text-lg font-bold font-mono flex items-center justify-end gap-1 ${
-                    isPositive ? 'text-blue-600' : 'text-rose-600'
-                  }`}>
-                    {isPositive ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />}
-                    <span>{isPositive ? '+' : ''}{formatINR(totalGain)}</span>
+                <div className="text-right space-y-2.5">
+                  <div>
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block font-semibold">
+                      Net P&amp;L
+                    </span>
+                    <div className={`text-base sm:text-lg font-bold font-mono flex items-center justify-end gap-1 ${
+                      isPositive ? 'text-blue-600' : 'text-rose-600'
+                    }`}>
+                      {isPositive ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />}
+                      <span>{isPositive ? '+' : ''}{formatINR(totalGain)}</span>
+                    </div>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block font-semibold">
+                      Absolute Return
+                    </span>
+                    <div className={`text-base sm:text-lg font-semibold font-mono flex items-center justify-end ${
+                      isPositive ? 'text-blue-600' : 'text-rose-600'
+                    }`}>
+                      <span>{isPositive ? '+' : ''}{returnPercentage.toFixed(2)}%</span>
+                    </div>
                   </div>
                 </div>
               </div>
 
-              {/* Row 2: Invested & Multiplier */}
-              <div className="py-3.5 flex items-center justify-between">
-                <div>
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block font-semibold">
-                    Invested Capital
-                  </span>
-                  <span className="text-xl sm:text-2xl font-bold font-mono text-slate-700 tracking-tight">
-                    {formatINR(investedVal)}
-                  </span>
-                </div>
-                <div className="text-right">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block font-semibold">
-                    Wealth Multiplier
-                  </span>
-                  <span className="text-base sm:text-lg font-bold font-mono text-slate-900">
-                    {investedVal > 0 ? (currentVal / investedVal).toFixed(2) + 'x' : '1.00x'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Row 3: Holdings & Health */}
-              <div className="py-3.5 flex items-center justify-between">
+              {/* Row 2: Holdings & Health */}
+              <div className="py-4 flex items-center justify-between gap-4">
                 <div>
                   <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block font-semibold">
                     Active Schemes
@@ -182,89 +346,245 @@ export default function PortfolioOverviewSection({
           </div>
         </div>
 
-        {/* Card 2 (Right): Arc Gauge Card */}
-        {/* As drawn in sketch: Invested xxx (top-left), Return xxx (top-right), semi-circle arc, 2,10,000 (center) */}
-        <div className="bg-white/90 backdrop-blur-md rounded-3xl border border-slate-200/80 shadow-[0_4px_25px_rgba(0,0,0,0.03)] p-6 sm:p-7 flex flex-col justify-between hover:shadow-md transition-shadow">
-          {/* Top Row: Invested xxx | Return xxx */}
-          <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+        {/* Card 2 (Right): Portfolio Valuation Performance Chart */}
+        <div className="bg-white/90 backdrop-blur-md rounded-[20px] border border-slate-200/80 shadow-[0_4px_25px_rgba(0,0,0,0.03)] p-6 sm:p-7 flex flex-col justify-between hover:shadow-md transition-shadow">
+          {/* Header */}
+          <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-100">
+            <div>
+              <span className="text-[10px] font-mono uppercase tracking-widest text-slate-500 font-bold block">
+                Portfolio Performance
+              </span>
+              <p className="text-xs text-slate-500 mt-0.5 font-sans">
+                Track your investment growth over time.
+              </p>
+            </div>
+            <div className="text-right shrink-0">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block font-semibold">
+                Current Value
+              </span>
+              <span className="text-lg sm:text-xl font-bold font-mono text-slate-900 tabular-nums">
+                {formatINR(currentVal)}
+              </span>
+            </div>
+          </div>
+
+          {/* Chart Title & Legend */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 pb-1.5">
+            <span className="text-xs font-bold font-clash text-slate-800">
+              Investment Growth
+            </span>
+            <div className="flex items-center gap-3 text-[10px] font-mono text-slate-500">
+              {hasValuationHistory && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-3.5 h-[3px] rounded-full bg-[#2586D9] inline-block" />
+                  Portfolio Value
+                </span>
+              )}
+              {chartData.length > 0 && (
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className={`w-3.5 inline-block ${
+                      hasValuationHistory
+                        ? 'h-0 border-t-2 border-dashed border-[#929BA8]'
+                        : 'h-[3px] rounded-full bg-[#2586D9]'
+                    }`}
+                  />
+                  Invested Capital
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Chart Area or Honest Empty State */}
+          <div className="w-full flex flex-col">
+            {chartData.length > 0 ? (
+              <>
+                {!hasValuationHistory && (
+                  <div className="mb-2 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200/70 text-[11px] font-sans text-slate-500">
+                    {hasSingleTransactionDate
+                      ? `Portfolio valuation history is unavailable and only 1 investment date (${chartData[0]?.fullDate}) is recorded in the database. Showing cumulative invested capital.`
+                      : 'Portfolio valuation history is not yet available. Showing cumulative invested capital from recorded transaction dates.'}
+                  </div>
+                )}
+                <div className="w-full h-56 sm:h-60">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={chartData} margin={{ top: 10, right: 16, left: 4, bottom: 4 }}>
+                      <CartesianGrid stroke="#E2E8F0" strokeDasharray="4 4" vertical={false} />
+                      <XAxis
+                        dataKey="timestamp"
+                        type="number"
+                        scale="time"
+                        domain={['dataMin', 'dataMax']}
+                        ticks={xTicks}
+                        interval={0}
+                        tickFormatter={(ts: number) => formatMonthYear(new Date(ts))}
+                        tick={{ fontSize: 10, fill: '#64748B', fontFamily: 'monospace' }}
+                        axisLine={{ stroke: '#E2E8F0' }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        domain={yDomain}
+                        ticks={yTicks}
+                        tickFormatter={(v: number) => formatINR(v)}
+                        tick={{ fontSize: 10, fill: '#64748B', fontFamily: 'monospace' }}
+                        axisLine={false}
+                        tickLine={false}
+                        width={68}
+                      />
+                      <Tooltip
+                        content={({ active, payload }) => {
+                          if (!active || !payload || payload.length === 0) return null;
+                          const pt = payload[0]?.payload;
+                          const hasBoth =
+                            pt?.portfolioValue !== undefined &&
+                            pt?.portfolioValue !== null &&
+                            pt?.investedCapital !== undefined &&
+                            pt?.investedCapital !== null;
+                          const pnl = hasBoth ? pt.portfolioValue - pt.investedCapital : null;
+                          return (
+                            <div className="bg-slate-900 text-white rounded-lg px-3 py-2 text-[11px] font-mono shadow-lg border border-slate-700 space-y-1">
+                              <div className="text-slate-300 font-semibold">{pt?.fullDate}</div>
+                              {pt?.portfolioValue !== undefined && pt?.portfolioValue !== null && (
+                                <div className="flex items-center justify-between gap-4">
+                                  <span className="text-[#60A5FA]">Portfolio Value:</span>
+                                  <span className="font-bold">{formatINR(pt.portfolioValue)}</span>
+                                </div>
+                              )}
+                              {pt?.investedCapital !== undefined && pt?.investedCapital !== null && (
+                                <div className="flex items-center justify-between gap-4">
+                                  <span className="text-slate-300">Invested Amount:</span>
+                                  <span className="font-semibold">{formatINR(pt.investedCapital)}</span>
+                                </div>
+                              )}
+                              {pnl !== null && (
+                                <div className="flex items-center justify-between gap-4 pt-0.5 border-t border-slate-700/80">
+                                  <span className="text-slate-400">Profit / Loss:</span>
+                                  <span className={`font-bold ${pnl >= 0 ? 'text-blue-400' : 'text-rose-400'}`}>
+                                    {pnl >= 0 ? '+' : '-'}{formatINR(Math.abs(pnl))}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="investedCapital"
+                        name="Invested Capital"
+                        stroke={hasValuationHistory ? '#929BA8' : '#2586D9'}
+                        strokeWidth={hasValuationHistory ? 2.5 : 3}
+                        strokeDasharray={hasValuationHistory ? '5 5' : undefined}
+                        strokeOpacity={1}
+                        dot={(dotProps: any) => {
+                          const { cx, cy, index } = dotProps;
+                          if (index !== chartData.length - 1 || cx == null || cy == null) {
+                            return <g key={`dot-inv-${index}`} />;
+                          }
+                          return (
+                            <circle
+                              key={`dot-inv-${index}`}
+                              cx={cx}
+                              cy={cy}
+                              r={4.5}
+                              fill={hasValuationHistory ? '#929BA8' : '#2586D9'}
+                              stroke="#FFFFFF"
+                              strokeWidth={2}
+                            />
+                          );
+                        }}
+                        activeDot={{
+                          r: 5,
+                          fill: hasValuationHistory ? '#929BA8' : '#2586D9',
+                          stroke: '#FFFFFF',
+                          strokeWidth: 2,
+                        }}
+                        isAnimationActive={false}
+                      />
+                      {hasValuationHistory && (
+                        <Line
+                          type="monotone"
+                          dataKey="portfolioValue"
+                          name="Portfolio Value"
+                          stroke="#2586D9"
+                          strokeWidth={3}
+                          strokeOpacity={1}
+                          dot={(dotProps: any) => {
+                            const { cx, cy, index } = dotProps;
+                            if (index !== chartData.length - 1 || cx == null || cy == null) {
+                              return <g key={`dot-val-${index}`} />;
+                            }
+                            return (
+                              <circle
+                                key={`dot-val-${index}`}
+                                cx={cx}
+                                cy={cy}
+                                r={5.5}
+                                fill="#2586D9"
+                                stroke="#FFFFFF"
+                                strokeWidth={2}
+                              />
+                            );
+                          }}
+                          activeDot={{ r: 5.5, fill: '#2586D9', stroke: '#FFFFFF', strokeWidth: 2 }}
+                          isAnimationActive={false}
+                        />
+                      )}
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </>
+            ) : (
+              <div className="w-full h-56 sm:h-60 rounded-xl border border-dashed border-slate-200 bg-slate-50/60 flex flex-col items-center justify-center text-center px-5">
+                <LineChartIcon className="w-5 h-5 text-slate-400 mb-2" />
+                <p className="text-xs font-semibold text-slate-700 font-sans">
+                  Portfolio Valuation History Unavailable
+                </p>
+                <p className="text-[11px] text-slate-500 mt-1 max-w-xs font-sans">
+                  Historical performance will appear here as valuation snapshots become available.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Summary Row Below Chart */}
+          <div className="pt-3 mt-1 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block font-semibold">
-                Invested
+                Total Invested
               </span>
-              <span className="text-sm sm:text-base font-bold font-mono text-slate-800">
+              <span className="text-xs sm:text-sm font-bold font-mono text-slate-800 tabular-nums">
                 {formatINR(investedVal)}
               </span>
             </div>
-            <div className="text-right">
+            <div>
               <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block font-semibold">
-                Return
+                Current Value
               </span>
-              <span className={`text-sm sm:text-base font-bold font-mono ${
+              <span className="text-xs sm:text-sm font-bold font-mono text-slate-900 tabular-nums">
+                {formatINR(currentVal)}
+              </span>
+            </div>
+            <div>
+              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block font-semibold">
+                Absolute Return
+              </span>
+              <span className={`text-xs sm:text-sm font-bold font-mono tabular-nums ${
+                isPositive ? 'text-blue-600' : 'text-rose-600'
+              }`}>
+                {isPositive ? '+' : '-'}{formatINR(Math.abs(totalGain))}
+              </span>
+            </div>
+            <div className="sm:text-right">
+              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block font-semibold">
+                Return %
+              </span>
+              <span className={`text-xs sm:text-sm font-bold font-mono tabular-nums ${
                 isPositive ? 'text-blue-600' : 'text-rose-600'
               }`}>
                 {isPositive ? '+' : ''}{returnPercentage.toFixed(2)}%
               </span>
             </div>
-          </div>
-
-          {/* Semicircular Arc Gauge with Center Value */}
-          <div className="relative flex flex-col items-center justify-center py-4 my-auto">
-            <svg
-              className="w-60 h-32 sm:w-68 sm:h-36 overflow-visible"
-              viewBox="0 0 240 130"
-            >
-              <defs>
-                <linearGradient id="gaugeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="#0EA5E9" />
-                  <stop offset="50%" stopColor="#3B82F6" />
-                  <stop offset="100%" stopColor="#2563EB" />
-                </linearGradient>
-                <linearGradient id="gaugeNeg" x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="#F43F5E" />
-                  <stop offset="100%" stopColor="#E11D48" />
-                </linearGradient>
-              </defs>
-
-              {/* Background Arc */}
-              <path
-                d="M 25 112 A 95 95 0 0 1 215 112"
-                fill="none"
-                stroke="#E2E8F0"
-                strokeWidth="11"
-                strokeLinecap="round"
-              />
-
-              {/* Foreground Progress Arc */}
-              <path
-                d="M 25 112 A 95 95 0 0 1 215 112"
-                fill="none"
-                stroke={isPositive ? 'url(#gaugeGrad)' : 'url(#gaugeNeg)'}
-                strokeWidth="11"
-                strokeLinecap="round"
-                strokeDasharray={arcLength}
-                strokeDashoffset={dashOffset}
-                className="transition-all duration-1000 ease-out"
-              />
-            </svg>
-
-            {/* Prominent Center Value - perfectly framed inside the open hollow arch */}
-            <div className="absolute inset-x-0 bottom-3.5 sm:bottom-4 flex flex-col items-center justify-center text-center pointer-events-none select-none">
-              <span className="text-2xl sm:text-[28px] font-extrabold font-mono text-slate-900 tracking-tight tabular-nums">
-                {formatINR(currentVal)}
-              </span>
-              <span className="text-[10px] font-mono uppercase tracking-widest text-slate-400 font-semibold mt-0.5">
-                Current Valuation
-              </span>
-            </div>
-          </div>
-
-          {/* Footer Bar */}
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] font-mono text-slate-400">
-            <span>Min: 0%</span>
-            <span className="text-blue-600 font-bold font-sans">
-              {isPositive ? 'Profitable Yield' : 'Negative Spread'}
-            </span>
-            <span>Max: 25%+</span>
           </div>
         </div>
 

@@ -8,6 +8,7 @@ import { authMiddleware } from '../middleware/auth';
 import type { AuthenticatedRequest } from '../middleware/auth';
 import { UploadType, FundType } from '@prisma/client';
 import { ApiError } from '../lib/api-error';
+import { reconstructPortfolioValuationHistory } from '../services/amfiService';
 
 const router = Router();
 
@@ -726,6 +727,79 @@ router.get(
       res.json({
         success: true,
         data: responseData,
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+// GET /api/portfolio/valuation-history
+router.get(
+  '/valuation-history',
+  authMiddleware,
+  async (req: AuthenticatedRequest, res: Response, next) => {
+    try {
+      const user = req.user!;
+
+      const orConditions: any[] = [];
+      if (user.pan) {
+        orConditions.push({ pan: { equals: user.pan.trim(), mode: 'insensitive' } });
+      }
+      if (user.email) {
+        orConditions.push({ email: { equals: user.email.trim(), mode: 'insensitive' } });
+      }
+      if (user.name) {
+        orConditions.push({ name: { equals: user.name.trim(), mode: 'insensitive' } });
+      }
+
+      const clientMatch =
+        orConditions.length > 0
+          ? await prisma.existingClient.findFirst({
+              where: { OR: orConditions },
+              include: { folios: true },
+            })
+          : null;
+
+      if (!clientMatch || !clientMatch.folios || clientMatch.folios.length === 0) {
+        return res.json({ success: true, data: [] });
+      }
+
+      // Parse firstInvestmentDate (supports DD-MM-YYYY, DD/MM/YYYY, or ISO)
+      let startDate = clientMatch.createdAt;
+      if (clientMatch.firstInvestmentDate) {
+        const raw = clientMatch.firstInvestmentDate.trim();
+        const m = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+        if (m) {
+          const parsed = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+          if (!isNaN(parsed.getTime())) startDate = parsed;
+        } else {
+          const parsed = new Date(raw);
+          if (!isNaN(parsed.getTime())) startDate = parsed;
+        }
+      }
+
+      const totalInvested =
+        clientMatch.purchaseValue ||
+        clientMatch.folios.reduce((s, f) => s + (f.purchaseValue || 0), 0);
+      const currentAum =
+        clientMatch.aum ||
+        clientMatch.folios.reduce((s, f) => s + (f.aum || 0), 0);
+
+      const history = await reconstructPortfolioValuationHistory(
+        clientMatch.folios.map((f) => ({
+          schemeName: f.schemeName || '',
+          units: f.units || 0,
+        })),
+        startDate,
+        totalInvested,
+        currentAum,
+        (req as any).id,
+      );
+
+      res.json({
+        success: true,
+        data: history,
       });
     } catch (error) {
       next(error);

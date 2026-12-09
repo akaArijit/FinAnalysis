@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useMemo } from 'react';
-import { csrfFetch } from '@/lib/csrf';
+import { csrfFetch, safeJson } from '@/lib/csrf';
 import {
   LogOut,
   ShieldCheck,
@@ -23,7 +23,7 @@ import ChatbotWidget from '@/components/ChatbotWidget';
 import SoftBoxBlurBg from '@/components/SoftBoxBlurBg';
 import { useUser, useClerk } from '@clerk/nextjs';
 import ConnectAdvisorSection from '@/components/client-dashboard/ConnectAdvisorSection';
-import PortfolioOverviewSection from '@/components/client-dashboard/PortfolioOverviewSection';
+import PortfolioOverviewSection, { ValuationHistoryPoint } from '@/components/client-dashboard/PortfolioOverviewSection';
 import PortfolioScorecardSection from '@/components/client-dashboard/PortfolioScorecardSection';
 import AchievementGoalSection from '@/components/client-dashboard/AchievementGoalSection';
 import BenchmarkComparisonSection from '@/components/client-dashboard/BenchmarkComparisonSection';
@@ -175,6 +175,7 @@ export default function ClientDashboard() {
   const [activePortfolio, setActivePortfolio] = useState<any | null>(null);
   const [scoreReport, setScoreReport] = useState<ScoreData | null>(null);
   const [existingClientData, setExistingClientData] = useState<any | null>(null);
+  const [valuationHistory, setValuationHistory] = useState<ValuationHistoryPoint[]>([]);
 
   // Client specifics
   const [clientBookings, setClientBookings] = useState<string[]>([]);
@@ -277,14 +278,14 @@ export default function ClientDashboard() {
             clerkId: clerkUser.id,
           }),
         })
-          .then((res) => res.json())
+          .then((res) => safeJson(res))
           .then((data) => {
-            if (data.success && data.data) {
+            if (data?.success && data?.data) {
               setAuthSession(data.data.token, data.data.user, true);
               setToken(data.data.token);
               setUserData(data.data.user);
             } else {
-              setError(data.error || 'Failed to authenticate client session');
+              setError(data?.error || 'Failed to authenticate client session');
             }
           })
           .catch((err) => {
@@ -339,8 +340,8 @@ export default function ClientDashboard() {
       const headers = { Authorization: `Bearer ${token}` };
       const res = await fetch(`/api/support/my-queries`, { headers });
       if (!res.ok) throw new Error('Failed to retrieve past queries');
-      const resData = await res.json();
-      setSupportQueries(resData.data || []);
+      const resData = await safeJson(res);
+      setSupportQueries(resData?.data || []);
     } catch (err) {
       if (token === 'sample-client-token' || token === 'demo-token') {
         setSupportQueries([
@@ -379,9 +380,9 @@ export default function ClientDashboard() {
         body: JSON.stringify({ subject: subj, message: msg })
       });
 
-      const resData = await res.json();
+      const resData = await safeJson(res);
       if (!res.ok) {
-        throw new Error(resData.error || 'Failed to submit query');
+        throw new Error(resData?.error || 'Failed to submit query');
       }
       await fetchMyQueries();
       return true;
@@ -418,8 +419,8 @@ export default function ClientDashboard() {
           window.location.href = '/onboarding';
           return;
         }
-        const meData = await meRes.json();
-        if (meRes.ok && (meData.data?.role === 'CLIENT' || meData.data?.role === 'ADMIN')) {
+        const meData = await safeJson(meRes);
+        if (meRes.ok && (meData?.data?.role === 'CLIENT' || meData?.data?.role === 'ADMIN')) {
           setUserData(meData.data);
           localStorage.setItem('user', JSON.stringify(meData.data));
         }
@@ -427,8 +428,8 @@ export default function ClientDashboard() {
 
       // 2. Fetch assessments
       const assessRes = await fetch(`/api/assess`, { headers });
-      const assessData = await assessRes.json();
-      const userAssessments = assessData.success ? assessData.data : [];
+      const assessData = await safeJson(assessRes);
+      const userAssessments = assessRes.ok && assessData?.success ? assessData.data : [];
 
       if (userAssessments.length > 0) {
         const latestAssessment = userAssessments[0];
@@ -444,8 +445,8 @@ export default function ClientDashboard() {
 
       // 3. Fetch portfolios
       const portRes = await fetch(`/api/portfolio`, { headers });
-      const portData = await portRes.json();
-      const userPortfolios = portData.success ? portData.data : [];
+      const portData = await safeJson(portRes);
+      const userPortfolios = portRes.ok && portData?.success ? portData.data : [];
 
       if (userPortfolios.length > 0) {
         const latestPortfolio = userPortfolios[0];
@@ -458,15 +459,29 @@ export default function ClientDashboard() {
         }
       }
 
-      // 4. Fetch ExistingClient certified valuation
+      // 4. Fetch ExistingClient certified valuation & AMFI historical valuation series
       try {
         const ecRes = await fetch(`/api/portfolio/client-data`, { headers });
-        const ecData = await ecRes.json();
-        if (ecData.success && ecData.data) {
+        const ecData = await safeJson(ecRes);
+        if (ecRes.ok && ecData?.success && ecData?.data) {
           setExistingClientData(ecData.data);
         }
       } catch (ecErr) {
         console.error('Failed to load certified valuation:', ecErr);
+      }
+
+      try {
+        const histRes = await fetch(`/api/portfolio/valuation-history`, { headers });
+        const histData = await safeJson(histRes);
+        if (histRes.ok && histData?.success && Array.isArray(histData.data)) {
+          setValuationHistory(histData.data);
+        }
+      } catch (histErr) {
+        console.error('Failed to load valuation history:', histErr);
+      }
+
+      if ((!assessRes.ok || !portRes.ok) && token !== 'sample-client-token' && token !== 'demo-token') {
+        setError('Failed to synchronize live portfolio telemetry.');
       }
     } catch (err) {
       if (token !== 'sample-client-token' && token !== 'demo-token') {
@@ -484,8 +499,8 @@ export default function ClientDashboard() {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` }
       });
-      const data = await res.json();
-      if (data.success) {
+      const data = await safeJson(res);
+      if (res.ok && data?.success) {
         setScoreReport(data.data);
       }
     } catch {
@@ -512,9 +527,9 @@ export default function ClientDashboard() {
           slot: selectedSlot ? new Date(selectedSlot).toISOString() : new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
         })
       });
-      const data = await res.json();
+      const data = await safeJson(res);
 
-      if (data.success) {
+      if (res.ok && data?.success) {
         const selectedSlotDate = selectedSlot ? new Date(selectedSlot) : new Date(Date.now() + 24 * 60 * 60 * 1000);
         const formattedSlot = selectedSlotDate.toLocaleString(undefined, {
           weekday: 'short',
@@ -531,7 +546,7 @@ export default function ClientDashboard() {
         setShowBookingModal(false);
         setShowBookingSuccess(true);
       } else {
-        setError(data.error || 'Failed to book session.');
+        setError(data?.error || 'Failed to book session.');
       }
     } catch {
       setError('Network error booking session.');
@@ -583,16 +598,16 @@ export default function ClientDashboard() {
           rows
         })
       });
-      const data = await res.json();
+      const data = await safeJson(res);
 
-      if (data.success) {
+      if (res.ok && data?.success) {
         const pId = data.data.portfolioId;
         setActivePortfolioId(pId);
         await calculatePortfolioScore(pId);
         await fetchClientData();
         setShowAnalysisCompleted(true);
       } else {
-        setError(data.error || 'Failed to analyze certified portfolio');
+        setError(data?.error || 'Failed to analyze certified portfolio');
       }
     } catch {
       setError('Network error while analyzing portfolio.');
@@ -642,8 +657,8 @@ export default function ClientDashboard() {
             clerkId: clerkUser.id,
           }),
         });
-        const syncData = await syncRes.json();
-        if (syncData.success && syncData.data?.token) {
+        const syncData = await safeJson(syncRes);
+        if (syncRes.ok && syncData?.success && syncData?.data?.token) {
           activeToken = syncData.data.token;
           setAuthSession(syncData.data.token, syncData.data.user, true);
           setToken(syncData.data.token);
@@ -652,9 +667,9 @@ export default function ClientDashboard() {
         }
       }
 
-      const data = await res.json();
+      const data = await safeJson(res);
 
-      if (data.success && data.data?.portfolioId) {
+      if (res.ok && data?.success && data?.data?.portfolioId) {
         const pId = data.data.portfolioId;
         if (data.data.assessmentId && !activeAssessmentId) {
           setActiveAssessmentId(data.data.assessmentId);
@@ -667,9 +682,9 @@ export default function ClientDashboard() {
         setShowAnalysisCompleted(true);
       } else {
         const msg =
-          data.error ||
-          data.detail ||
-          data.message ||
+          data?.error ||
+          data?.detail ||
+          data?.message ||
           `Failed to process file upload (HTTP ${res.status}).`;
         setUploadError(msg);
         setError(msg);
@@ -728,9 +743,9 @@ export default function ClientDashboard() {
           rows: formattedRows
         })
       });
-      const data = await res.json();
+      const data = await safeJson(res);
 
-      if (data.success) {
+      if (res.ok && data?.success) {
         const pId = data.data.portfolioId;
         setActivePortfolioId(pId);
         await calculatePortfolioScore(pId);
@@ -739,7 +754,7 @@ export default function ClientDashboard() {
         setShowManualModal(false);
         setShowAnalysisCompleted(true);
       } else {
-        setError(data.error || 'Failed to submit manual portfolio');
+        setError(data?.error || 'Failed to submit manual portfolio');
       }
     } catch {
       setError('Network error while submitting details.');
@@ -805,9 +820,9 @@ export default function ClientDashboard() {
           emergencyFund: quizEmergencyFund
         })
       });
-      const resData = await res.json();
+      const resData = await safeJson(res);
 
-      if (resData.success) {
+      if (res.ok && resData?.success) {
         const newAssessmentId = resData.data.assessmentId;
         setActiveAssessmentId(newAssessmentId);
         setShowQuiz(false);
@@ -822,7 +837,7 @@ export default function ClientDashboard() {
           await fetchClientData();
         }
       } else {
-        setError(resData.error || 'Failed to submit assessment target');
+        setError(resData?.error || 'Failed to submit assessment target');
       }
     } catch {
       setError('Could not submit assessment. Verify network connection.');
@@ -908,7 +923,8 @@ export default function ClientDashboard() {
         invested: f.purchaseValue || 0,
         currentValue: f.aum || 0,
         units: f.units || 0,
-        xirr: f.xirr || (f.purchaseValue > 0 ? ((f.aum - f.purchaseValue) / f.purchaseValue) * 100 : 0)
+        xirr: f.xirr || (f.purchaseValue > 0 ? ((f.aum - f.purchaseValue) / f.purchaseValue) * 100 : 0),
+        startDate: f.startDate || f.purchaseDate || f.investmentDate || existingClientData.firstInvestmentDate || f.createdAt || null
       }));
     }
     if (hasActivePortfolioData) {
@@ -918,7 +934,8 @@ export default function ClientDashboard() {
         invested: r.invested || 0,
         currentValue: r.currentValue || 0,
         units: 0,
-        xirr: r.invested > 0 ? ((r.currentValue - r.invested) / r.invested) * 100 : 0
+        xirr: r.invested > 0 ? ((r.currentValue - r.invested) / r.invested) * 100 : 0,
+        startDate: r.startDate || null
       }));
     }
     return [];
@@ -1088,6 +1105,8 @@ export default function ClientDashboard() {
               onOpenManualModal={() => setShowManualModal(true)}
               onOpenReassessModal={() => { setQuizStep(1); setShowQuiz(true); }}
               scoreReport={scoreReport}
+              valuationHistory={valuationHistory}
+              transactions={unifiedHoldings.map((h) => ({ date: h.startDate, invested: h.invested }))}
             />
 
             {/* Section 1.5: 5-Dimension Portfolio Analysis Scorecard & Insights */}

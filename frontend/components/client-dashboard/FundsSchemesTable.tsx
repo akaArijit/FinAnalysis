@@ -10,6 +10,26 @@ export interface SchemeHoldingItem {
   currentValue: number;
   units?: number;
   xirr?: number;
+  startDate?: string | Date | null;
+}
+
+function parseInvestmentDate(raw?: string | Date | null): Date | null {
+  if (!raw) return null;
+  if (raw instanceof Date) return isNaN(raw.getTime()) ? null : raw;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+
+  const ddmmyyyy = trimmed.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (ddmmyyyy) {
+    const day = Number(ddmmyyyy[1]);
+    const month = Number(ddmmyyyy[2]) - 1;
+    const year = Number(ddmmyyyy[3]);
+    const d = new Date(year, month, day);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  const parsed = new Date(trimmed);
+  return isNaN(parsed.getTime()) ? null : parsed;
 }
 
 interface FundsSchemesTableProps {
@@ -98,21 +118,24 @@ export default function FundsSchemesTable({
           </div>
         </div>
 
-        {/* Clean Table: Scheme | Invest | Current | XIRR - As drawn in Sketch */}
+        {/* Table: Scheme | Invest | Current | Absolute Return | CAGR | Holding Days | XIRR */}
         <div className="overflow-x-auto rounded-2xl border border-slate-100">
-          <table className="w-full text-left text-xs font-sans">
+          <table className="w-full min-w-[780px] text-left text-xs font-sans">
             <thead>
               <tr className="bg-slate-50/80 text-slate-500 font-mono text-[10px] uppercase tracking-wider border-b border-slate-200/80">
                 <th className="py-3 px-4 font-bold">Scheme</th>
-                <th className="py-3 px-4 font-bold text-right">Invest</th>
-                <th className="py-3 px-4 font-bold text-right">Current</th>
-                <th className="py-3 px-4 font-bold text-right">XIRR</th>
+                <th className="py-3 px-4 font-bold text-right whitespace-nowrap">Invest</th>
+                <th className="py-3 px-4 font-bold text-right whitespace-nowrap">Current</th>
+                <th className="py-3 px-4 font-bold text-right whitespace-nowrap">Absolute Return</th>
+                <th className="py-3 px-4 font-bold text-right whitespace-nowrap">CAGR</th>
+                <th className="py-3 px-4 font-bold text-right whitespace-nowrap">Holding Days</th>
+                <th className="py-3 px-4 font-bold text-right whitespace-nowrap">XIRR</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium">
               {filteredHoldings.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="py-8 text-center text-slate-400 font-mono text-xs">
+                  <td colSpan={7} className="py-8 text-center text-slate-400 font-mono text-xs">
                     No holdings match your search.
                   </td>
                 </tr>
@@ -120,6 +143,21 @@ export default function FundsSchemesTable({
                 filteredHoldings.map((h, idx) => {
                   const returnPct = h.xirr !== undefined ? h.xirr : (h.invested > 0 ? ((h.currentValue - h.invested) / h.invested) * 100 : 0);
                   const isPos = returnPct >= 0;
+
+                  const absoluteReturn = h.currentValue - h.invested;
+                  const isAbsPos = absoluteReturn >= 0;
+
+                  const parsedStart = parseInvestmentDate(h.startDate);
+                  const holdingDays = parsedStart
+                    ? Math.floor((Date.now() - parsedStart.getTime()) / (1000 * 60 * 60 * 24))
+                    : null;
+
+                  const cagr =
+                    h.invested > 0 && holdingDays !== null && holdingDays > 0
+                      ? (Math.pow(h.currentValue / h.invested, 365 / holdingDays) - 1) * 100
+                      : null;
+                  const isCagrPos = cagr !== null && cagr >= 0;
+
                   return (
                     <tr key={idx} className="hover:bg-slate-50/60 transition-colors">
                       <td className="py-3 px-4">
@@ -132,13 +170,30 @@ export default function FundsSchemesTable({
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono text-slate-600 text-xs sm:text-sm">
+                      <td className="py-3 px-4 text-right font-mono text-slate-600 text-xs sm:text-sm whitespace-nowrap">
                         {formatINR(h.invested)}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 text-xs sm:text-sm">
+                      <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 text-xs sm:text-sm whitespace-nowrap">
                         {formatINR(h.currentValue)}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono text-xs sm:text-sm">
+                      <td className="py-3 px-4 text-right font-mono text-xs sm:text-sm whitespace-nowrap">
+                        <span className={`font-bold ${isAbsPos ? 'text-blue-600' : 'text-rose-600'}`}>
+                          {isAbsPos ? '+' : '-'}{formatINR(Math.abs(absoluteReturn))}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-xs sm:text-sm whitespace-nowrap">
+                        {cagr !== null ? (
+                          <span className={`font-bold ${isCagrPos ? 'text-blue-600' : 'text-rose-600'}`}>
+                            {isCagrPos ? '+' : ''}{cagr.toFixed(2)}%
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 font-medium">N/A</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-slate-500 text-xs sm:text-sm whitespace-nowrap">
+                        {holdingDays !== null && holdingDays >= 0 ? `${holdingDays} Days` : 'N/A'}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-xs sm:text-sm whitespace-nowrap">
                         <span className={`inline-flex items-center gap-0.5 font-bold ${
                           isPos ? 'text-blue-600' : 'text-rose-600'
                         }`}>
